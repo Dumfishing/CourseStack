@@ -1,0 +1,9 @@
+{
+    "name": "xieqi-butler",
+    "private": "true",
+    "version": "0.1.0",
+    "scripts": {
+        "dev": "pnpm -F @xueqi/api dev",
+        "start": "pnpm -F @xueqi/api start"
+    }
+}

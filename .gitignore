@@ -1,0 +1,8 @@
+node_moduules/
+data/*.db
+data/*.db-*
+dist/
+out/
+.env
+*.log
+node_modules
