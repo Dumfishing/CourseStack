@@ -23,4 +23,18 @@ await client.execute(`
   )
 `);
 
+await client.execute(`
+  CREATE TABLE IF NOT EXISTS operations (
+    id          TEXT PRIMARY KEY,
+    tool        TEXT NOT NULL,
+    before      TEXT,
+    after       TEXT,
+    revertible  INTEGER NOT NULL DEFAULT 1,
+    reverted_at TEXT,
+    created_at  TEXT NOT NULL
+  )
+`);
+
+console.log("✅ 建表完成:courses、tasks、operations");
+
 console.log("✅ 建表完成:courses")

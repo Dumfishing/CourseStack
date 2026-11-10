@@ -19,3 +19,13 @@ export const tasks = sqliteTable("tasks", {
   source: text("source").notNull().default("manual"),
   createdAt: text("created_at").notNull(),
 });
+
+export const operations = sqliteTable("operations", {
+  id: text("id").primaryKey(),
+  tool: text("tool").notNull(),
+  before: text("before"),
+  after: text("after"),
+  revertible: integer("revertible").notNull().default(1),
+  revertedAt: text("reverted_at"),
+  createdAt: text("created_at").notNull(),
+});

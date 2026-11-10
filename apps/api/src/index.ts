@@ -1,9 +1,12 @@
+import "dotenv/config";
 import express from "express";
 import cors from "cors";
 import { eq, desc } from "drizzle-orm";
-import { CreateTaskInput, PatchTaskInput } from "@xueqi/shared";
+import { CreateTaskInput, PatchTaskInput, ToolDefs, type ToolName } from "@xueqi/shared";
 import { db } from "./db/client";
-import { courses, tasks } from "./db/schema";
+import { courses, tasks, operations } from "./db/schema";
+import { runTool, revert, ToolError } from "./tools";
+import { askAgent } from "./agent";
 
 const app = express();
 app.use(cors());
@@ -53,6 +56,54 @@ app.post("/api/tasks", async (req, res) => {
   });
   const [row] = await db.select().from(tasks).where(eq(tasks.id, id));
   res.status(201).json({ ok: true, data: row });
+});
+
+// ===== 工具层 =====
+app.get("/api/tools", (_req, res) => {
+  const list = (Object.keys(ToolDefs) as ToolName[]).map((n) => ({
+    name: n,
+    readonly: ToolDefs[n].readonly,
+    requiresConfirm: ToolDefs[n].requiresConfirm,
+    describe: ToolDefs[n].describe({}),
+  }));
+  res.json({ ok: true, data: list });
+});
+
+app.post("/api/tools/:name", async (req, res) => {
+  const name = req.params.name as ToolName;
+  if (!(name in ToolDefs)) return fail(res, 404, "NOT_FOUND", "工具不存在", name);
+  try {
+    res.json(await runTool(name, req.body));
+  } catch (e) {
+    const err = e as ToolError;
+    const status = err.code === "NOT_FOUND" ? 404 : err.code === "CONFLICT" ? 409 : 400;
+    fail(res, status, err.code, err.message, err.hint);
+  }
+});
+
+app.get("/api/operations", async (_req, res) => {
+  const rows = await db.select().from(operations).orderBy(desc(operations.createdAt));
+  res.json({ ok: true, data: rows });
+});
+
+app.post("/api/operations/:id/revert", async (req, res) => {
+  try {
+    res.json({ ok: true, data: await revert(req.params.id) });
+  } catch (e) {
+    const err = e as ToolError;
+    const status = err.code === "NOT_FOUND" ? 404 : 409;
+    fail(res, status, err.code, err.message, err.hint);
+  }
+});
+
+app.post("/api/agent/ask", async (req, res) => {
+  const text = String(req.body?.text ?? "").trim();
+  if (!text) return fail(res, 400, "INVALID_PARAM", "text 不能为空");
+  try {
+    res.json({ ok: true, data: await askAgent(text) });
+  } catch (e) {
+    fail(res, 502, "TOOL_FAILED", "模型调用失败", String((e as Error).message).slice(0, 200));
+  }
 });
 
 app.patch("/api/tasks/:id", async (req, res) => {
