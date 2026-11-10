@@ -9,6 +9,7 @@
     "db:seed": "tsx src/db/seed.ts"
   },
   "dependencies": {
+    "@xueqi/shared": "workspace:*",
     "@libsql/client": "^0.18.0",
     "cors": "2.8.5",
     "drizzle-orm": "^0.45.4",

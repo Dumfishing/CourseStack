@@ -1,7 +1,7 @@
 import express from "express";
 import cors from "cors";
-import { z } from "zod";
 import { eq, desc } from "drizzle-orm";
+import { CreateTaskInput, PatchTaskInput } from "@xueqi/shared";
 import { db } from "./db/client";
 import { courses, tasks } from "./db/schema";
 
@@ -34,15 +34,8 @@ app.get("/api/tasks", async (_req, res) => {
   res.json({ ok: true, data: rows });
 });
 
-const CreateTask = z.object({
-  courseId: z.string().min(1),
-  title: z.string().min(1).max(80),
-  dueAt: z.string().optional(),
-  priority: z.number().int().min(1).max(3).optional(),
-});
-
 app.post("/api/tasks", async (req, res) => {
-  const parsed = CreateTask.safeParse(req.body);
+  const parsed = CreateTaskInput.safeParse(req.body);
   if (!parsed.success) {
     return fail(res, 400, "INVALID_PARAM", "参数不合法",
       parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
@@ -62,14 +55,8 @@ app.post("/api/tasks", async (req, res) => {
   res.status(201).json({ ok: true, data: row });
 });
 
-const PatchTask = z.object({
-  title: z.string().min(1).max(80).optional(),
-  status: z.enum(["TODO", "DOING", "DONE"]).optional(),
-  priority: z.number().int().min(1).max(3).optional(),
-});
-
 app.patch("/api/tasks/:id", async (req, res) => {
-  const parsed = PatchTask.safeParse(req.body);
+  const parsed = PatchTaskInput.safeParse(req.body);
   if (!parsed.success) {
     return fail(res, 400, "INVALID_PARAM", "参数不合法",
       parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));

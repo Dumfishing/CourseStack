@@ -1,0 +1,36 @@
+import { z } from "zod";
+
+export const TaskStatus = z.enum(["TODO", "DOING", "DONE"]);
+export type TaskStatus = z.infer<typeof TaskStatus>;
+
+export interface Course {
+  id: string;
+  name: string;
+  color: string | null;
+  createdAt: string;
+}
+
+export interface Task {
+  id: string;
+  courseId: string;
+  materialId: string | null;
+  title: string;
+  dueAt: string | null;
+  status: TaskStatus;
+  priority: number;
+  source: string;
+  createdAt: string;
+}
+
+export const CreateTaskInput = z.object({
+  courseId: z.string().min(1),
+  title: z.string().min(1).max(80),
+  dueAt: z.string().optional(),
+  priority: z.number().int().min(1).max(3).optional(),
+});
+
+export const PatchTaskInput = z.object({
+  title: z.string().min(1).max(80).optional(),
+  status: TaskStatus.optional(),
+  priority: z.number().int().min(1).max(3).optional(),
+});
