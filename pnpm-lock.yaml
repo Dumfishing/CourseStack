@@ -22,6 +22,9 @@ importers:
       express:
         specifier: 4.19.2
         version: 4.19.2
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/cors':
         specifier: 2.8.17
@@ -704,6 +707,9 @@ packages:
       utf-8-validate:
         optional: true
 
+  zod@4.6.7:
+    resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
+
 snapshots:
 
   '@esbuild/aix-ppc64@0.23.1':
@@ -1266,3 +1272,5 @@ snapshots:
   vary@1.1.2: {}
 
   ws@8.22.1: {}
+
+  zod@4.6.7: {}
