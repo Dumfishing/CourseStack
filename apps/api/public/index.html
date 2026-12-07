@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>有谱 · 学期资料与作业管家</title>
+<link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">有谱</span>
+    <span class="slogan">动手之前，先有谱</span>
+  </div>
+  <div class="actions">
+    <span id="conn" class="dot" title="后端状态"></span>
+    <button id="btn-refresh" class="btn ghost">刷新</button>
+  </div>
+</header>
+
+<main class="layout">
+
+  <!-- 左：课程 + 操作历史 -->
+  <aside class="col-left">
+    <section class="pane">
+      <div class="pane-head">
+        <h2>课程</h2><span id="course-count" class="badge">0</span>
+      </div>
+      <ul id="course-list" class="list"></ul>
+    </section>
+
+    <section class="pane grow">
+      <div class="pane-head">
+        <h2>操作历史</h2><span id="op-count" class="badge">0</span>
+      </div>
+      <ul id="op-list" class="list ops"></ul>
+    </section>
+  </aside>
+
+  <!-- 中：作业 -->
+  <section class="pane col-mid">
+    <div class="pane-head">
+      <h2>作业</h2>
+      <div class="chips">
+        <button class="chip active" data-filter="all">全部</button>
+        <button class="chip" data-filter="TODO">待办</button>
+        <button class="chip" data-filter="DONE">已完成</button>
+      </div>
+    </div>
+    <ul id="task-list" class="list tasks"></ul>
+    <div class="task-add">
+      <input id="new-title" placeholder="新建作业，例如：实验3 图遍历" />
+      <select id="new-course"></select>
+      <select id="new-priority">
+        <option value="1">高</option>
+        <option value="2" selected>中</option>
+        <option value="3">低</option>
+      </select>
+      <button id="btn-add" class="btn primary">添加</button>
+    </div>
+  </section>
+
+  <!-- 右：AI 助手 -->
+  <section class="pane col-right">
+    <div class="pane-head">
+      <h2>AI 助手</h2>
+      <span class="hint">说一句话 → 看计划 → 确认 → 执行 → 可撤销</span>
+    </div>
+
+    <div class="ask">
+      <textarea id="ask-input" rows="3" placeholder="例如：删掉第一条作业，先给我看计划"></textarea>
+      <div class="row">
+        <button id="btn-plan" class="btn primary">生成计划</button>
+        <span id="ask-state" class="hint"></span>
+      </div>
+    </div>
+
+    <!-- 计划卡片 -->
+    <div id="plan-card" class="card hidden">
+      <div class="card-head">
+        <h3>执行计划</h3>
+        <span id="plan-intent" class="tag"></span>
+      </div>
+      <div id="plan-clarify" class="clarify hidden"></div>
+      <ol id="plan-steps" class="steps"></ol>
+      <div class="card-actions">
+        <button id="btn-execute" class="btn primary">执行</button>
+        <button id="btn-discard" class="btn ghost">放弃</button>
+      </div>
+    </div>
+
+    <!-- 执行结果 / 时间线 -->
+    <div id="run-card" class="card hidden">
+      <div class="card-head">
+        <h3>执行结果</h3>
+        <span id="run-status" class="tag"></span>
+      </div>
+      <ol id="run-steps" class="steps timeline"></ol>
+
+      <div id="await-box" class="await hidden">
+        <div class="await-text">
+          <b>这一步需要你确认</b>
+          <span id="await-desc"></span>
+        </div>
+        <div class="card-actions">
+          <button id="btn-confirm" class="btn primary">确认执行</button>
+          <button id="btn-skip" class="btn">跳过这一步</button>
+        </div>
+      </div>
+
+      <div class="card-actions">
+        <button id="btn-undo" class="btn danger hidden">撤销全部</button>
+        <span id="run-summary" class="hint"></span>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<div id="toast" class="toast hidden"></div>
+<script src="./app.js"></script>
+</body>
+</html>

@@ -35,6 +35,32 @@ await client.execute(`
   )
 `);
 
-console.log("✅ 建表完成:courses、tasks、operations");
+await client.execute(`
+  CREATE TABLE IF NOT EXISTS runs (
+    id          TEXT PRIMARY KEY,
+    input       TEXT NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'PLANNING',
+    plan        TEXT NOT NULL,
+    clarify     TEXT,
+    created_at  TEXT NOT NULL,
+    finished_at TEXT
+  )
+`);
 
-console.log("✅ 建表完成:courses")
+await client.execute(`
+  CREATE TABLE IF NOT EXISTS steps (
+    id          TEXT PRIMARY KEY,
+    run_id      TEXT NOT NULL,
+    idx         INTEGER NOT NULL,
+    tool        TEXT NOT NULL,
+    args        TEXT NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'PENDING',
+    reason      TEXT,
+    result      TEXT,
+    error       TEXT,
+    started_at  TEXT,
+    finished_at TEXT
+  )
+`);
+
+console.log("✅ 建表完成：courses、tasks、operations、runs、steps");

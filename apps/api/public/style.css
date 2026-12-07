@@ -1,0 +1,118 @@
+:root{
+  --bg:#f5f6f8; --panel:#fff; --line:#e5e7eb; --text:#1f2328; --muted:#6b7280;
+  --primary:#2f6feb; --primary-weak:#eaf1ff;
+  --ok:#1f9d61; --warn:#b26a00; --danger:#d64545;
+  --radius:10px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+  font-family:"Microsoft YaHei","PingFang SC",system-ui,-apple-system,sans-serif;font-size:14px}
+
+/* 顶栏 */
+.topbar{height:54px;display:flex;align-items:center;justify-content:space-between;
+  padding:0 16px;background:var(--panel);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:baseline;gap:10px}
+.logo{font-size:19px;font-weight:700;letter-spacing:2px}
+.slogan{color:var(--muted);font-size:12px}
+.actions{display:flex;align-items:center;gap:10px}
+.dot{width:9px;height:9px;border-radius:50%;background:#c9ced6}
+.dot.ok{background:var(--ok)} .dot.bad{background:var(--danger)}
+
+/* 三栏 */
+.layout{height:calc(100% - 54px);display:grid;
+  grid-template-columns:250px minmax(360px,1fr) 440px;gap:10px;padding:10px}
+.col-left{display:grid;grid-template-rows:auto 1fr;gap:10px;min-height:0}
+.col-mid,.col-right{display:flex;flex-direction:column;min-height:0}
+
+.pane{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+  display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.pane.grow{min-height:0}
+.pane-head{display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid var(--line)}
+.pane-head h2{margin:0;font-size:13px;font-weight:600}
+.pane-head .hint{margin-left:auto;color:var(--muted);font-size:11px}
+.badge{background:var(--primary-weak);color:var(--primary);border-radius:20px;padding:1px 8px;font-size:11px}
+
+/* 列表 */
+.list{list-style:none;margin:0;padding:6px;overflow:auto;flex:1;min-height:0}
+.list li{padding:8px 10px;border-radius:8px;cursor:pointer;display:flex;align-items:center;gap:8px}
+.list li:hover{background:#f3f5f8}
+.list li.active{background:var(--primary-weak)}
+.cdot{width:8px;height:8px;border-radius:50%;flex:none}
+.cname{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* 作业 */
+.tasks li{flex-direction:column;align-items:stretch;gap:5px;cursor:default}
+.tasks li:hover{background:#fafbfc}
+.ttop{display:flex;align-items:center;gap:8px}
+.ttitle{flex:1;font-weight:600}
+.ttitle.done{text-decoration:line-through;color:var(--muted)}
+.tmeta{display:flex;gap:10px;color:var(--muted);font-size:12px;padding-left:24px}
+.tag{font-size:11px;padding:1px 7px;border-radius:20px;background:#f0f2f5;color:var(--muted);white-space:nowrap}
+.tag.p1{background:#fdecec;color:var(--danger)}
+.tag.p2{background:#fff4e5;color:var(--warn)}
+.tag.p3{background:#eaf6ef;color:var(--ok)}
+.tag.bad{background:#fdecec;color:var(--danger)}
+.tag.good{background:#eaf6ef;color:var(--ok)}
+.tag.wait{background:#fff4e5;color:var(--warn)}
+
+.task-add{display:flex;gap:6px;padding:10px;border-top:1px solid var(--line);background:#fcfcfd}
+.task-add input{flex:1;min-width:0}
+input,select,textarea{border:1px solid var(--line);border-radius:8px;padding:7px 9px;
+  font:inherit;background:#fff;color:inherit}
+textarea{width:100%;resize:vertical}
+
+/* 按钮 */
+.btn{border:1px solid var(--line);background:#fff;border-radius:8px;padding:7px 12px;
+  font:inherit;cursor:pointer;white-space:nowrap}
+.btn:hover{background:#f6f7f9}
+.btn.primary{background:var(--primary);border-color:var(--primary);color:#fff}
+.btn.primary:hover{filter:brightness(.95)}
+.btn.primary:disabled{opacity:.55;cursor:default}
+.btn.danger{color:var(--danger);border-color:#f0cfcf}
+.btn.danger:hover{background:#fdf3f3}
+.btn.ghost{border-color:transparent;color:var(--muted)}
+.btn.small{padding:2px 8px;font-size:12px}
+.chips{display:flex;gap:6px;margin-left:auto}
+.chip{border:1px solid var(--line);background:#fff;border-radius:20px;padding:2px 10px;
+  font-size:12px;cursor:pointer}
+.chip.active{background:var(--primary-weak);border-color:#cfe0ff;color:var(--primary)}
+
+/* AI 区 */
+.col-right{overflow:auto}
+.ask{padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.row{display:flex;align-items:center;gap:10px}
+
+.card{margin:0 12px 12px;border:1px solid var(--line);border-radius:10px;padding:10px;background:#fcfcfd}
+.card-head{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.card-head h3{margin:0;font-size:13px}
+.card-head .tag{margin-left:auto}
+.card-actions{display:flex;align-items:center;gap:8px;margin-top:10px}
+
+.steps{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:9px}
+.steps li{font-size:13px}
+.stool{font-family:Consolas,monospace;background:#eef1f6;border-radius:5px;padding:1px 6px;margin-right:6px}
+.sargs{display:block;color:var(--muted);font-family:Consolas,monospace;font-size:11px;
+  margin-top:3px;word-break:break-all}
+.sreason{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+.timeline li{position:relative}
+.timeline .st{font-size:11px;margin-left:6px}
+.st-DONE{color:var(--ok)} .st-FAILED{color:var(--danger)} .st-RUNNING{color:var(--primary)}
+.st-AWAITING_CONFIRM{color:var(--warn)} .st-PENDING{color:var(--muted)} .st-SKIPPED{color:var(--muted)}
+
+.await{border:1px solid #ffe0b2;background:#fff8ec;border-radius:8px;padding:10px;margin-top:10px}
+.await-text{display:flex;flex-direction:column;gap:4px;font-size:13px}
+.clarify{border:1px solid #ffe0b2;background:#fff8ec;border-radius:8px;padding:8px 10px;
+  font-size:13px;margin-bottom:8px}
+
+/* 操作历史 */
+.ops li{flex-direction:column;align-items:stretch;gap:3px;cursor:default}
+.oprow{display:flex;align-items:center;gap:6px}
+.optool{font-family:Consolas,monospace;font-size:12px}
+.optime{color:var(--muted);font-size:11px;margin-left:auto}
+.opdone{color:var(--muted);text-decoration:line-through}
+
+.hidden{display:none!important}
+.empty{color:var(--muted);text-align:center;padding:20px 8px;font-size:12px}
+.toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#1f2328;color:#fff;
+  padding:9px 16px;border-radius:8px;font-size:13px;opacity:.95;z-index:9}
+.toast.err{background:var(--danger)}

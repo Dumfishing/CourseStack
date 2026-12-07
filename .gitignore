@@ -1,7 +1,9 @@
+apps/desktop/vendor/
 node_modules/
 data/*.db
 data/*.db-*
 dist/
+build/
 out/
 .env
 *.log

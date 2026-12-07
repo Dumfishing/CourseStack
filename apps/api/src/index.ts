@@ -1,16 +1,19 @@
 import "dotenv/config";
 import express from "express";
+import path from "node:path";
 import cors from "cors";
-import { eq, desc } from "drizzle-orm";
+import { eq, desc, asc } from "drizzle-orm";
 import { CreateTaskInput, PatchTaskInput, ToolDefs, type ToolName } from "@xueqi/shared";
 import { db } from "./db/client";
-import { courses, tasks, operations } from "./db/schema";
+import { courses, tasks, operations, runs, steps } from "./db/schema";
 import { runTool, revert, ToolError } from "./tools";
-import { askAgent } from "./agent";
+import { askAgent, makePlan } from "./agent";
+import { ensureSchema, seedIfEmpty } from "./db/bootstrap";
 
 const app = express();
 app.use(cors());
 app.use(express.json());
+app.use(express.static(path.join(process.cwd(), "public")));
 
 const fail = (res: any, status: number, code: string, message: string, hint = "") =>
   res.status(status).json({ ok: false, error: { code, message, hint } });
@@ -19,7 +22,7 @@ app.get("/", (_req, res) => {
   res.type("html").send(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <title>有谱</title></head><body style="font-family:system-ui;padding:40px;line-height:1.9">
 <h1>✅ 后端已启动</h1>
-<p><a href="/api/health">/api/health</a> <a href="/api/courses">/api/courses</a> <a href="/api/tasks">/api/tasks</a></p>
+<p><a href="/api/health">/api/health</a> <a href="/api/courses">/api/courses</a> <a href="/api/tasks">/api/tasks</a> <a href="/api/runs">/api/runs</a></p>
 </body></html>`);
 });
 
@@ -41,7 +44,9 @@ app.post("/api/tasks", async (req, res) => {
   const parsed = CreateTaskInput.safeParse(req.body);
   if (!parsed.success) {
     return fail(res, 400, "INVALID_PARAM", "参数不合法",
-      parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
+      parsed.error.issues
+        .map((i: { path: PropertyKey[]; message: string }) => `${i.path.join(".")}: ${i.message}`)
+        .join("; "));
   }
   const id = crypto.randomUUID();
   await db.insert(tasks).values({
@@ -81,6 +86,7 @@ app.post("/api/tools/:name", async (req, res) => {
   }
 });
 
+// ===== 操作历史与撤销 =====
 app.get("/api/operations", async (_req, res) => {
   const rows = await db.select().from(operations).orderBy(desc(operations.createdAt));
   res.json({ ok: true, data: rows });
@@ -96,6 +102,7 @@ app.post("/api/operations/:id/revert", async (req, res) => {
   }
 });
 
+// ===== 单步执行（保留） =====
 app.post("/api/agent/ask", async (req, res) => {
   const text = String(req.body?.text ?? "").trim();
   if (!text) return fail(res, 400, "INVALID_PARAM", "text 不能为空");
@@ -106,11 +113,308 @@ app.post("/api/agent/ask", async (req, res) => {
   }
 });
 
+// ===== 多步计划：只出计划，不执行 =====
+app.post("/api/agent/plan", async (req, res) => {
+  const text = String(req.body?.text ?? "").trim();
+  if (!text) return fail(res, 400, "INVALID_PARAM", "text 不能为空");
+  try {
+    res.json({ ok: true, data: await makePlan(text) });
+  } catch (e) {
+    fail(res, 502, "TOOL_FAILED", "计划生成失败", String((e as Error).message).slice(0, 300));
+  }
+});
+
+// ===== 计划落库（仍未执行） =====
+app.post("/api/runs", async (req, res) => {
+  const plan = req.body?.plan;
+  const input = String(req.body?.input ?? "");
+  if (!plan?.steps?.length) return fail(res, 400, "INVALID_PARAM", "plan.steps 不能为空", "先调用 /api/agent/plan");
+
+  const runId = crypto.randomUUID();
+  const now = new Date().toISOString();
+
+  await db.insert(runs).values({
+    id: runId,
+    input,
+    status: "AWAITING_CONFIRM",
+    plan: JSON.stringify(plan),
+    clarify: plan.clarify?.length ? JSON.stringify(plan.clarify) : null,
+    createdAt: now,
+    finishedAt: null,
+  });
+
+  for (let i = 0; i < plan.steps.length; i++) {
+    const s = plan.steps[i];
+    await db.insert(steps).values({
+      id: crypto.randomUUID(),
+      runId,
+      idx: i + 1,
+      tool: s.tool,
+      args: JSON.stringify(s.args ?? {}),
+      status: "PENDING",
+      reason: s.reason ?? null,
+      result: null,
+      error: null,
+      startedAt: null,
+      finishedAt: null,
+    });
+  }
+
+  res.status(201).json({ ok: true, data: { runId, steps: plan.steps.length } });
+});
+
+// ===== 执行内核：逐步执行，遇到"需确认"的步骤就挂起 =====
+type ExecStep = {
+  stepId: string;
+  idx: number;
+  tool: string;
+  status: string;
+  result: unknown;
+  error: string | null;
+};
+
+type ExecResult = {
+  runId: string;
+  status: string;
+  done: number;
+  failed: number;
+  error: string | null;
+  awaiting: { stepId: string; idx: number; tool: string; args: unknown; reason: string } | null;
+  steps: ExecStep[];
+};
+
+async function executeRun(runId: string): Promise<ExecResult | null> {
+  const [run] = await db.select().from(runs).where(eq(runs.id, runId));
+  if (!run) return null;
+
+  await db.update(runs).set({ status: "RUNNING" }).where(eq(runs.id, runId));
+
+  const rows = await db.select().from(steps).where(eq(steps.runId, runId)).orderBy(asc(steps.idx));
+  let doneCount = 0;
+  let failMsg: string | null = null;
+  let awaiting: ExecResult["awaiting"] = null;
+
+  for (const st of rows) {
+    const runnable = st.status === "PENDING" || st.status === "CONFIRMED";
+    if (!runnable) continue;
+
+    const def = ToolDefs[st.tool as ToolName];
+
+    // ★ 关键：需人工确认的步骤，第一次遇到时挂起，等 /steps/:stepId/confirm
+    if (def?.requiresConfirm && st.status === "PENDING") {
+      await db.update(steps).set({ status: "AWAITING_CONFIRM" }).where(eq(steps.id, st.id));
+      awaiting = {
+        stepId: st.id,
+        idx: st.idx,
+        tool: st.tool,
+        args: JSON.parse(st.args),
+        reason: st.reason ?? "",
+      };
+      break;
+    }
+
+    await db
+      .update(steps)
+      .set({ status: "RUNNING", startedAt: new Date().toISOString() })
+      .where(eq(steps.id, st.id));
+
+    try {
+      const out = await runTool(st.tool as ToolName, JSON.parse(st.args));
+      await db
+        .update(steps)
+        .set({
+          status: "DONE",
+          result: JSON.stringify(out.data),
+          finishedAt: new Date().toISOString(),
+        })
+        .where(eq(steps.id, st.id));
+      doneCount++;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      await db
+        .update(steps)
+        .set({ status: "FAILED", error: msg.slice(0, 300), finishedAt: new Date().toISOString() })
+        .where(eq(steps.id, st.id));
+      failMsg = `第 ${st.idx} 步失败：${msg}`;
+      break;
+    }
+  }
+
+  // 三种结局：有失败 → PARTIAL；有挂起 → AWAITING_CONFIRM；否则 DONE
+  const finalStatus = failMsg ? "PARTIAL" : awaiting ? "AWAITING_CONFIRM" : "DONE";
+
+  await db
+    .update(runs)
+    .set({
+      status: finalStatus,
+      finishedAt: finalStatus === "PARTIAL" || finalStatus === "DONE" ? new Date().toISOString() : null,
+    })
+    .where(eq(runs.id, runId));
+
+  const fresh = await db.select().from(steps).where(eq(steps.runId, runId)).orderBy(asc(steps.idx));
+
+  return {
+    runId,
+    status: finalStatus,
+    done: doneCount,
+    failed: failMsg ? 1 : 0,
+    error: failMsg,
+    awaiting,
+    steps: fresh.map((s) => ({
+      stepId: s.id,
+      idx: s.idx,
+      tool: s.tool,
+      status: s.status,
+      result: s.result ? JSON.parse(s.result) : null,
+      error: s.error,
+    })),
+  };
+}
+
+// ===== 执行计划 =====
+app.post("/api/runs/:id/execute", async (req, res) => {
+  const runId = req.params.id;
+  const [run] = await db.select().from(runs).where(eq(runs.id, runId));
+  if (!run) return fail(res, 404, "NOT_FOUND", "计划不存在", runId);
+  if (run.status !== "AWAITING_CONFIRM" && run.status !== "RUNNING") {
+    return fail(res, 409, "CONFLICT", `当前状态 ${run.status} 不允许执行`, "只能执行待确认或执行中的计划");
+  }
+
+  const result = await executeRun(runId);
+  if (!result) return fail(res, 404, "NOT_FOUND", "计划不存在", runId);
+  res.json({ ok: true, data: result });
+});
+
+// ===== 确认某个挂起的步骤，确认后继续执行 =====
+app.post("/api/runs/:id/steps/:stepId/confirm", async (req, res) => {
+  const { id: runId, stepId } = req.params;
+  const [st] = await db.select().from(steps).where(eq(steps.id, stepId));
+  if (!st || st.runId !== runId) return fail(res, 404, "NOT_FOUND", "步骤不存在", stepId);
+  if (st.status !== "AWAITING_CONFIRM") {
+    return fail(res, 409, "CONFLICT", `该步骤当前状态为 ${st.status}，无需确认`, "只有 AWAITING_CONFIRM 可以确认");
+  }
+
+  await db.update(steps).set({ status: "CONFIRMED" }).where(eq(steps.id, stepId));
+
+  const result = await executeRun(runId);
+  if (!result) return fail(res, 404, "NOT_FOUND", "计划不存在", runId);
+  res.json({ ok: true, data: result });
+});
+
+// ===== 跳过一个挂起的步骤，继续执行后面的 =====
+app.post("/api/runs/:id/steps/:stepId/skip", async (req, res) => {
+  const { id: runId, stepId } = req.params;
+  const [st] = await db.select().from(steps).where(eq(steps.id, stepId));
+  if (!st || st.runId !== runId) return fail(res, 404, "NOT_FOUND", "步骤不存在", stepId);
+  if (st.status !== "AWAITING_CONFIRM") {
+    return fail(res, 409, "CONFLICT", `该步骤当前状态为 ${st.status}，无法跳过`, "只有 AWAITING_CONFIRM 可以跳过");
+  }
+
+  await db
+    .update(steps)
+    .set({ status: "SKIPPED", finishedAt: new Date().toISOString() })
+    .where(eq(steps.id, stepId));
+
+  const result = await executeRun(runId);
+  if (!result) return fail(res, 404, "NOT_FOUND", "计划不存在", runId);
+  res.json({ ok: true, data: result });
+});
+
+// ===== 整体撤销：逆序还原所有已完成的步骤 =====
+app.post("/api/runs/:id/undo", async (req, res) => {
+  const runId = req.params.id;
+  const done = await db
+    .select()
+    .from(steps)
+    .where(eq(steps.runId, runId))
+    .orderBy(desc(steps.idx));
+
+  const finished = done.filter((s) => s.status === "DONE");
+  if (finished.length === 0) {
+    return fail(res, 409, "CONFLICT", "这个计划没有已完成的步骤", "先执行再撤销");
+  }
+
+  const reverted: number[] = [];
+  const failed: { idx: number; reason: string }[] = [];
+
+  for (const st of finished) {
+    const def = ToolDefs[st.tool as ToolName];
+    // 只读步骤没有副作用，不需要回滚，也不能算"撤销失败"
+    if (def?.readonly) continue;
+
+    const result = st.result ? JSON.parse(st.result) : null;
+    const opId = result?.opId;
+    if (!opId) {
+      failed.push({ idx: st.idx, reason: "该步骤没有操作记录，无法撤销" });
+      continue;
+    }
+    try {
+      await revert(opId);
+      reverted.push(st.idx);
+      await db
+        .update(steps)
+        .set({ status: "REVERTED", finishedAt: new Date().toISOString() })
+        .where(eq(steps.id, st.id));
+    } catch (e) {
+      failed.push({ idx: st.idx, reason: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  await db
+    .update(runs)
+    .set({
+      status: failed.length === 0 ? "REVERTED" : "PARTIAL",
+      finishedAt: new Date().toISOString(),
+    })
+    .where(eq(runs.id, runId));
+
+  res.json({
+    ok: true,
+    data: {
+      runId,
+      revertedCount: reverted.length,
+      revertedSteps: reverted,
+      failed,
+      allReverted: failed.length === 0,
+    },
+  });
+});
+
+// ===== 计划列表 =====
+app.get("/api/runs", async (_req, res) => {
+  const rows = await db.select().from(runs).orderBy(desc(runs.createdAt));
+  res.json({
+    ok: true,
+    data: rows.map((r) => ({ ...r, plan: JSON.parse(r.plan) })),
+  });
+});
+
+// ===== 计划详情 =====
+app.get("/api/runs/:id", async (req, res) => {
+  const [run] = await db.select().from(runs).where(eq(runs.id, req.params.id));
+  if (!run) return fail(res, 404, "NOT_FOUND", "计划不存在", req.params.id);
+  const rows = await db.select().from(steps).where(eq(steps.runId, req.params.id)).orderBy(asc(steps.idx));
+  res.json({
+    ok: true,
+    data: {
+      ...run,
+      plan: JSON.parse(run.plan),
+      steps: rows.map((r) => ({
+        ...r,
+        args: JSON.parse(r.args),
+        result: r.result ? JSON.parse(r.result) : null,
+      })),
+    },
+  });
+});
+
 app.patch("/api/tasks/:id", async (req, res) => {
   const parsed = PatchTaskInput.safeParse(req.body);
   if (!parsed.success) {
     return fail(res, 400, "INVALID_PARAM", "参数不合法",
-      parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
+      parsed.error.issues
+        .map((i: { path: PropertyKey[]; message: string }) => `${i.path.join(".")}: ${i.message}`)
+        .join("; "));
   }
   await db.update(tasks).set(parsed.data).where(eq(tasks.id, req.params.id));
   const [row] = await db.select().from(tasks).where(eq(tasks.id, req.params.id));
@@ -122,11 +426,16 @@ app.use((_req, res) => {
   fail(res, 404, "NOT_FOUND", "接口不存在");
 });
 
-const port = 8787;
+await ensureSchema();
+const seeded = await seedIfEmpty();
+if (seeded) console.log("  已写入演示数据（2 门课 + 3 个作业）");
+
+const port = Number(process.env.PORT ?? 8787);
 app.listen(port, "127.0.0.1", () => {
   console.log("");
   console.log("  ✅ 后端已启动");
   console.log(`     网页:http://127.0.0.1:${port}`);
   console.log(`     作业:http://127.0.0.1:${port}/api/tasks`);
+  console.log(`     计划:http://127.0.0.1:${port}/api/runs`);
   console.log("");
 });

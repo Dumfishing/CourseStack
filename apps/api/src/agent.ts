@@ -1,5 +1,5 @@
 import dotenv from "dotenv";
-dotenv.config({ path: "../../.env" });
+dotenv.config({ path: ["./.env", "../../.env"] });
 
 import OpenAI from "openai";
 import { z } from "zod";
@@ -32,9 +32,11 @@ const tools = (Object.keys(ToolDefs) as ToolName[]).map((name) => {
   };
 });
 
+/* ===================== 模式一：单步执行（历史保留） ===================== */
+
 export async function askAgent(text: string) {
   const cs = await db.select().from(courses);
-  const courseLine = cs.map((c) => `${c.name}(id=${c.id})`).join("；");
+  const courseLine = cs.map((c) => `${c.name}(id=${c.id})`).join(";");
 
   const llm = getLlm();
   const res = await llm.chat.completions.create({
@@ -43,9 +45,13 @@ export async function askAgent(text: string) {
       {
         role: "system",
         content:
-          "你是「有谱」的助手。只能调用提供的工具，不要编造工具名。" +
-          "用户没提到的参数不要猜。" +
-          `当前课程：${courseLine || "（暂无）"}。新建作业必须用上面真实存在的 id。`,
+          `今天是 ${new Date().toISOString()}。你是「有谱」的助手，只能调用给定工具。\n` +
+          "规则：\n" +
+          "1. 不要反复追问。能合理推断的就推断，并在 reply 里说明你的假设。\n" +
+          "2. “这周五”“明天”“下周一”等相对时间，先按今天的日期换算成 YYYY-MM-DDTHH:mm:00 再填。\n" +
+          "3. 用户说的课程不在列表里时，选最接近的一门并在 reply 里说明；确实没有就追问。\n" +
+          "4. 新建作业的 courseId 必须是下面列表里真实存在的。\n" +
+          `当前课程：${courseLine || "（暂无）"}。`,
       },
       { role: "user", content: text },
     ],
@@ -57,6 +63,7 @@ export async function askAgent(text: string) {
   const steps: any[] = [];
 
   for (const call of msg?.tool_calls ?? []) {
+    if (call.type !== "function") continue;
     const name = call.function.name as ToolName;
     let args: unknown = {};
     try {
@@ -73,4 +80,86 @@ export async function askAgent(text: string) {
   }
 
   return { reply: msg?.content ?? "", steps, usage: res.usage ?? null };
+}
+
+/* ===================== 模式二：多步计划（只出计划，不执行） ===================== */
+
+const PlanSchema = z.object({
+  intent: z.enum(["archive", "schedule", "report", "ask", "unknown"]),
+  clarify: z.array(z.string()).max(3).optional(),
+  steps: z
+    .array(
+      z.object({
+        tool: z.string(),
+        args: z.record(z.string(), z.unknown()),
+        reason: z.string().max(80),
+      }),
+    )
+    .min(1)
+    .max(12),
+});
+
+export type PlanResult = z.infer<typeof PlanSchema> & { usage: unknown };
+
+export async function makePlan(text: string): Promise<PlanResult> {
+  const cs = await db.select().from(courses);
+  const courseLine = cs.map((c) => `${c.name}(id=${c.id})`).join("；");
+
+  const llm = getLlm();
+  const res = await llm.chat.completions.create({
+    model: MODEL,
+    response_format: { type: "json_object" },
+    messages: [
+      {
+        role: "system",
+        content:
+          "你是「有谱」的任务规划器。把用户的一句话拆成可执行的步骤，只输出 JSON，不要解释。\n" +
+          '输出格式：{"intent":"schedule","clarify":[],"steps":[{"tool":"工具名","args":{},"reason":"这一步为什么"}]}\n' +
+          "规则：\n" +
+          "1. 只能使用下面列出的工具，不能发明工具名。\n" +
+          "2. 每个 step 的 args 必须符合该工具的参数要求，不要多写字段。\n" +
+          "3. 步骤数 3 到 8 步；需要先查再改时，先放查询步骤。\n" +
+          "4. 信息不足（缺课程、缺时间）时，intent 填 unknown，steps 里放最少步骤，并在 clarify 里列出要问的问题。\n" +
+          `5. 今天日期：${new Date().toISOString()}。相对时间请换算成 ISO 格式（例如 2026-12-04T23:59:00）。\n` +
+          `6. 可用课程：${courseLine || "（暂无）"}。\n` +
+          `7. 可用工具：${tools.map((t) => t.function.name).join("、")}`,
+      },
+      { role: "user", content: text },
+    ],
+  });
+
+  const raw = res.choices[0]?.message?.content ?? "{}";
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(raw);
+  } catch {
+    throw new Error("模型没有返回合法 JSON");
+  }
+
+  const parsed = PlanSchema.safeParse(parsedJson);
+  if (!parsed.success) {
+    throw new Error(
+      "计划格式不合法：" +
+        parsed.error.issues
+          .map((i: { path: PropertyKey[]; message: string }) => `${i.path.join(".")}: ${i.message}`)
+          .join("; "),
+    );
+  }
+
+  // 逐个校验：工具必须存在，参数必须符合该工具的定义
+  for (const s of parsed.data.steps) {
+    const def = (ToolDefs as Record<string, { args: z.ZodTypeAny }>)[s.tool];
+    if (!def) throw new Error(`模型编造了不存在的工具：${s.tool}`);
+    const check = def.args.safeParse(s.args);
+    if (!check.success) {
+      throw new Error(
+        `工具 ${s.tool} 参数不合法：` +
+          check.error.issues
+            .map((i: { path: PropertyKey[]; message: string }) => `${i.path.join(".")}: ${i.message}`)
+            .join("; "),
+      );
+    }
+  }
+
+  return { ...parsed.data, usage: res.usage ?? null };
 }
