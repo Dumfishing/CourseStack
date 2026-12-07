@@ -84,20 +84,34 @@ export async function askAgent(text: string) {
 
 /* ===================== 模式二：多步计划（只出计划，不执行） ===================== */
 
-const PlanSchema = z.object({
-  intent: z.enum(["archive", "schedule", "report", "ask", "unknown"]),
-  clarify: z.array(z.string()).max(3).optional(),
-  steps: z
-    .array(
-      z.object({
-        tool: z.string(),
-        args: z.record(z.string(), z.unknown()),
-        reason: z.string().max(80),
-      }),
-    )
-    .min(1)
-    .max(12),
-});
+const PlanSchema = z
+  .object({
+    intent: z.enum(["archive", "schedule", "report", "ask", "unknown"]),
+    clarify: z.array(z.string()).max(5).default([]),
+    steps: z
+      .array(
+        z.object({
+          tool: z.string(),
+          args: z.record(z.string(), z.unknown()),
+          reason: z.string().max(80),
+        }),
+      )
+      .max(12)
+      .default([]),
+  })
+  // 三条互斥规则：挡住「自相矛盾」的计划（字段都合法，组合起来是废数据）
+  .refine((p) => p.clarify.length === 0 || p.intent === "unknown", {
+    message: "clarify 非空时 intent 必须是 unknown",
+    path: ["intent"],
+  })
+  .refine((p) => p.intent !== "unknown" || p.steps.length === 0, {
+    message: "intent 为 unknown 时 steps 必须为空",
+    path: ["steps"],
+  })
+  .refine((p) => p.intent === "unknown" || p.steps.length > 0, {
+    message: "intent 不是 unknown 时 steps 不能为空",
+    path: ["steps"],
+  });
 
 export type PlanResult = z.infer<typeof PlanSchema> & { usage: unknown };
 
@@ -119,7 +133,7 @@ export async function makePlan(text: string): Promise<PlanResult> {
           "1. 只能使用下面列出的工具，不能发明工具名。\n" +
           "2. 每个 step 的 args 必须符合该工具的参数要求，不要多写字段。\n" +
           "3. 步骤数 3 到 8 步；需要先查再改时，先放查询步骤。\n" +
-          "4. 信息不足（缺课程、缺时间）时，intent 填 unknown，steps 里放最少步骤，并在 clarify 里列出要问的问题。\n" +
+          "4. 信息不足（缺课程、缺时间）时，intent 填 unknown，steps 必须是空数组 []，并在 clarify 里列出 1-3 个要问的问题。\n" +
           `5. 今天日期：${new Date().toISOString()}。相对时间请换算成 ISO 格式（例如 2026-12-04T23:59:00）。\n` +
           `6. 可用课程：${courseLine || "（暂无）"}。\n` +
           `7. 可用工具：${tools.map((t) => t.function.name).join("、")}`,
