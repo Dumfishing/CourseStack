@@ -18,6 +18,9 @@ const state = {
   materials: [],
   matQ: "",
   tab: "tasks",
+  slots: [],
+  reports: [],
+  currentMaterialId: null,
 };
 
 /* ---------------- 基础 ---------------- */
@@ -183,6 +186,7 @@ function renderMaterials() {
 async function showMaterial(id) {
   try {
     const m = await api(`/api/materials/${id}`);
+    state.currentMaterialId = m.id;
     $("#material-detail").classList.remove("hidden");
     $("#mat-title").textContent = m.title;
     $("#mat-content").textContent = m.content || "（无正文）";
@@ -191,16 +195,110 @@ async function showMaterial(id) {
   }
 }
 
+/* ---------------- 资料问答 ---------------- */
+
+async function askAboutMaterial() {
+  const q = $("#ask-q").value.trim();
+  if (!q) return toast("先输入问题", true);
+  const box = $("#ask-answer");
+  const pre = $("#ask-answer-text");
+  box.classList.remove("hidden");
+  pre.textContent = "思考中…";
+  try {
+    const data = await api("/api/ask", {
+      method: "POST",
+      body: JSON.stringify({ question: q, materialId: state.currentMaterialId || undefined }),
+    });
+    let text = data.answer || "";
+    if (data.refused) text = data.answer || "资料里没有找到相关内容。";
+    if (data.citations && data.citations.length) {
+      text += "\n\n引用：\n" + data.citations.map((c) => `· [${c.title}] ${c.excerpt}`).join("\n");
+    }
+    pre.textContent = text;
+  } catch (e) {
+    pre.textContent = "问答失败：" + e.message;
+  }
+}
+
+/* ---------------- 日程 / 报告 ---------------- */
+
+function renderSlots() {
+  const ul = $("#slot-list");
+  if (!state.slots.length) {
+    ul.innerHTML = `<div class="empty">还没有日程。让 AI 说一句「给作业排个时间」试试。</div>`;
+    return;
+  }
+  ul.innerHTML = state.slots.map((s) => {
+    const t = state.tasks.find((x) => x.id === s.taskId);
+    return `
+    <li>
+      <div class="mrow">
+        <span class="mtitle">${esc(s.title || (t ? t.title : s.taskId))}</span>
+        <span class="tag">日程</span>
+      </div>
+      <div class="mub">
+        <span>${esc(fmt(s.startAt))} → ${esc(fmt(s.endAt))}</span>
+        ${t ? `<span>作业：${esc(t.title)}</span>` : ""}
+      </div>
+    </li>`;
+  }).join("");
+}
+
+function renderReports() {
+  const ul = $("#report-list");
+  if (!state.reports.length) {
+    ul.innerHTML = `<div class="empty">还没有报告。让 AI 说一句「生成本周的学习报告」试试。</div>`;
+    return;
+  }
+  ul.innerHTML = state.reports.map((r) => `
+    <li data-id="${r.id}">
+      <div class="mrow">
+        <span class="mtitle">${r.kind === "review" ? "复习清单" : "周报"}（${esc(r.fromAt)} ~ ${esc(r.toAt)}）</span>
+        <span class="tag">${r.kind === "review" ? "REVIEW" : "WEEKLY"}</span>
+      </div>
+      <div class="mub"><span>${esc(fmt(r.createdAt))}</span></div>
+      <span class="sargs">${esc(String(r.content || "").slice(0, 120))}</span>
+    </li>`).join("");
+  ul.querySelectorAll("li").forEach((li) => {
+    li.onclick = () => {
+      const r = state.reports.find((x) => x.id === li.dataset.id);
+      if (!r) return;
+      $("#report-detail").classList.remove("hidden");
+      $("#report-title").textContent = `${r.kind === "review" ? "复习清单" : "周报"}（${r.fromAt} ~ ${r.toAt}）`;
+      $("#report-content").textContent = r.content || "（无内容）";
+    };
+  });
+}
+
+function renderToolStrip() {
+  const names = Object.keys(state.tools);
+  const strip = $("#tool-strip");
+  if (!names.length) { strip.innerHTML = ""; return; }
+  strip.innerHTML = names.map((n) => {
+    const t = state.tools[n];
+    const cls = t.requiresConfirm ? "confirm" : t.readonly ? "read" : "write";
+    return `<span class="tchip ${cls}" title="${esc(t.describe || n)}">${esc(n)}</span>`;
+  }).join("");
+}
+
 function switchTab(tab) {
   state.tab = tab;
-  const isTasks = tab === "tasks";
-  $("#task-list").classList.toggle("hidden", !isTasks);
-  $("#task-add").classList.toggle("hidden", !isTasks);
-  $("#task-chips").classList.toggle("hidden", !isTasks);
-  $("#material-pane").classList.toggle("hidden", isTasks);
-  $("#tab-tasks").classList.toggle("active", isTasks);
-  $("#tab-mats").classList.toggle("active", !isTasks);
-  if (!isTasks) renderMaterials();
+  const panes = {
+    tasks: ["task-list", "task-add", "task-chips"],
+    mats: ["material-pane"],
+    slots: ["slot-pane"],
+    reports: ["report-pane"],
+  };
+  for (const [name, ids] of Object.entries(panes)) {
+    for (const id of ids) $("#" + id).classList.toggle("hidden", name !== tab);
+  }
+  $("#tab-tasks").classList.toggle("active", tab === "tasks");
+  $("#tab-mats").classList.toggle("active", tab === "mats");
+  $("#tab-slots").classList.toggle("active", tab === "slots");
+  $("#tab-reports").classList.toggle("active", tab === "reports");
+  if (tab === "mats") renderMaterials();
+  if (tab === "slots") renderSlots();
+  if (tab === "reports") renderReports();
 }
 
 /* ---------------- 渲染：操作历史 ---------------- */
@@ -354,6 +452,7 @@ async function loadTasks() {
 async function loadTools() {
   const list = await api("/api/tools");
   state.tools = Object.fromEntries(list.map((t) => [t.name, t]));
+  renderToolStrip();
 }
 
 async function loadOps() {
@@ -366,8 +465,18 @@ async function loadMaterials() {
   if (state.tab === "mats") renderMaterials();
 }
 
+async function loadSlots() {
+  state.slots = await api("/api/slots");
+  if (state.tab === "slots") renderSlots();
+}
+
+async function loadReports() {
+  state.reports = await api("/api/reports");
+  if (state.tab === "reports") renderReports();
+}
+
 async function loadAll() {
-  await Promise.all([loadCourses(), loadTasks(), loadTools(), loadOps(), loadMaterials()]);
+  await Promise.all([loadCourses(), loadTasks(), loadTools(), loadOps(), loadMaterials(), loadSlots(), loadReports()]);
   const dot = $("#conn");
   dot.className = "dot ok";
   dot.title = "后端正常";
@@ -390,6 +499,13 @@ document.querySelectorAll(".chip").forEach((chip) => {
 
 $("#tab-tasks").onclick = () => switchTab("tasks");
 $("#tab-mats").onclick = () => switchTab("mats");
+$("#tab-slots").onclick = () => switchTab("slots");
+$("#tab-reports").onclick = () => switchTab("reports");
+
+$("#btn-ask-mat").onclick = askAboutMaterial;
+$("#ask-q").onkeydown = (e) => { if (e.key === "Enter") askAboutMaterial(); };
+$("#btn-ask-close").onclick = () => $("#ask-answer").classList.add("hidden");
+$("#btn-report-close").onclick = () => $("#report-detail").classList.add("hidden");
 
 $("#btn-mat-search").onclick = () => {
   state.matQ = $("#mat-q").value.trim();

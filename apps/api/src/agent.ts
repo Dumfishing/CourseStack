@@ -5,7 +5,7 @@ import OpenAI from "openai";
 import { z } from "zod";
 import { ToolDefs, type ToolName } from "@xueqi/shared";
 import { db } from "./db/client";
-import { courses } from "./db/schema";
+import { courses, materials } from "./db/schema";
 import { runTool } from "./tools";
 
 const MODEL = process.env.LLM_MODEL ?? "deepseek-chat";
@@ -229,4 +229,59 @@ export async function makePlan(text: string): Promise<PlanResult> {
   }
 
   throw new Error(lastErr || "模型多次返回不合格计划");
+}
+/* ===================== 资料内问答（带引用，基于主库 materials） ===================== */
+
+export async function askMaterial(question: string, materialId?: string) {
+  const q = question.trim();
+  const all = await db.select().from(materials);
+  const pool = materialId ? all.filter((m) => m.id === materialId) : all;
+  // 中文按 2 字切片匹配（“作业截止时间” → 作业/业截/截止/止时/时间），避免整句匹配不上
+  const grams: string[] = [];
+  for (const seg of q.split(/[^\u4e00-\u9fa5A-Za-z0-9]+/).filter(Boolean)) {
+    if (/^[\u4e00-\u9fa5]+$/.test(seg)) {
+      if (seg.length === 1) grams.push(seg);
+      for (let i = 0; i < seg.length - 1; i++) grams.push(seg.slice(i, i + 2));
+    } else {
+      grams.push(seg.toLowerCase());
+    }
+  }
+  const tokens = Array.from(new Set(grams));
+  const scored = pool
+    .map((m) => {
+      const hay = `${m.title} ${m.content ?? ""}`;
+      let score = 0;
+      for (const t of tokens) if (hay.includes(t)) score++;
+      return { m, score };
+    })
+    .sort((a, b) => b.score - a.score);
+  const picked = scored.filter((x) => x.score > 0).slice(0, 3);
+  if (picked.length === 0) {
+    return { question: q, refused: true, answer: "资料里没有找到相关内容。", citations: [] as { title: string; excerpt: string }[] };
+  }
+  const passages = picked
+    .map(({ m }) => `【${m.title}】\n${String(m.content ?? "").slice(0, 3000)}`)
+    .join("\n\n");
+  const llm = getLlm();
+  const res = await llm.chat.completions.create({
+    model: MODEL,
+    temperature: 0.2,
+    messages: [
+      {
+        role: "system",
+        content:
+          "你是「课栈」的资料助手。只依据给定的资料段落回答，不要编造。" +
+          "每个结论后用 [资料标题] 标注引用；资料里没有的信息，回答「资料里没有找到相关内容。」",
+      },
+      { role: "user", content: `资料：\n${passages}\n\n问题：${q}` },
+    ],
+  });
+  const answer = res.choices[0]?.message?.content?.trim() ?? "";
+  const citations = picked
+    .filter(({ m }) => answer.includes(`[${m.title}]`))
+    .map(({ m }) => ({ title: m.title, excerpt: String(m.content ?? "").slice(0, 120) }));
+  if (citations.length === 0) {
+    return { question: q, refused: true, answer: "资料里没有找到相关内容。", citations: [] };
+  }
+  return { question: q, refused: false, answer, citations };
 }

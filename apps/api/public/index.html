@@ -44,6 +44,8 @@
       <div class="tabs">
         <button class="tab active" id="tab-tasks">作业</button>
         <button class="tab" id="tab-mats">资料</button>
+        <button class="tab" id="tab-slots">日程</button>
+        <button class="tab" id="tab-reports">报告</button>
       </div>
       <div class="chips" id="task-chips">
         <button class="chip active" data-filter="all">全部</button>
@@ -77,6 +79,40 @@
         </div>
         <pre id="mat-content"></pre>
       </div>
+      <div class="mat-ask">
+        <input id="ask-q" placeholder="问这份资料：例如 作业截止时间是什么？" />
+        <button id="btn-ask-mat" class="btn primary">提问</button>
+      </div>
+      <div id="ask-answer" class="mat-detail hidden">
+        <div class="mat-detail-head">
+          <b>资料问答（带引用）</b>
+          <button id="btn-ask-close" class="btn small ghost">收起</button>
+        </div>
+        <pre id="ask-answer-text"></pre>
+      </div>
+    </div>
+
+    <!-- 日程面板 -->
+    <div id="slot-pane" class="hidden">
+      <div class="task-add">
+        <span class="hint" style="margin:6px 4px">由 AI 的 create_schedule_slot 工具创建（需确认）</span>
+      </div>
+      <ul id="slot-list" class="list slots"></ul>
+    </div>
+
+    <!-- 报告面板 -->
+    <div id="report-pane" class="hidden">
+      <div class="task-add">
+        <span class="hint" style="margin:6px 4px">由 AI 的 generate_report 工具生成</span>
+      </div>
+      <ul id="report-list" class="list"></ul>
+      <div id="report-detail" class="mat-detail hidden">
+        <div class="mat-detail-head">
+          <b id="report-title"></b>
+          <button id="btn-report-close" class="btn small ghost">收起</button>
+        </div>
+        <pre id="report-content"></pre>
+      </div>
     </div>
   </section>
 
@@ -86,6 +122,8 @@
       <h2>AI 助手</h2>
       <span class="hint">说一句话 → 看计划 → 确认 → 执行 → 可撤销</span>
     </div>
+
+    <div class="tool-strip" id="tool-strip" title="AI 只能调用这些受控工具"></div>
 
     <div class="ask">
       <textarea id="ask-input" rows="3" placeholder="例如：删掉第一条作业，先给我看计划"></textarea>

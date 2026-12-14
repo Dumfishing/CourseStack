@@ -133,3 +133,14 @@ textarea{width:100%;resize:vertical}
 .mat-detail-head{display:flex;align-items:center;gap:8px;margin-bottom:8px}
 .mat-detail-head b{flex:1}
 .mat-detail pre{margin:0;white-space:pre-wrap;word-break:break-word;font-family:Consolas,monospace;font-size:12px;line-height:1.7;color:#333}
+/* 工具条 */
+.tool-strip{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 8px}
+.tchip{font-size:11px;padding:2px 6px;border-radius:999px;border:1px solid var(--line);color:var(--muted);background:#fff;white-space:nowrap}
+.tchip.read{border-color:#cfe0d6;color:#2b7a55;background:#f1faf5}
+.tchip.write{border-color:#d8e2fd;color:#2f5fbf;background:#f4f8ff}
+.tchip.confirm{border-color:#f0d9b5;color:#a05f00;background:#fff8ec}
+
+/* 资料问答 */
+.mat-ask{display:flex;gap:6px;margin-top:8px}
+.mat-ask input{flex:1}
+.empty{color:var(--muted);font-size:12px;padding:14px 8px;text-align:center}

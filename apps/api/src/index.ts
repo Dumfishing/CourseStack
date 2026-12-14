@@ -5,9 +5,9 @@ import cors from "cors";
 import { eq, desc, asc } from "drizzle-orm";
 import { CreateTaskInput, PatchTaskInput, ToolDefs, type ToolName } from "@xueqi/shared";
 import { db } from "./db/client";
-import { courses, tasks, operations, runs, steps, materials } from "./db/schema";
+import { courses, tasks, operations, runs, steps, materials, scheduleSlots, reports } from "./db/schema";
 import { runTool, revert, ToolError } from "./tools";
-import { askAgent, makePlan } from "./agent";
+import { askAgent, makePlan, askMaterial } from "./agent";
 import { ensureSchema, seedIfEmpty } from "./db/bootstrap";
 
 const app = express();
@@ -68,6 +68,30 @@ app.get("/api/materials/:id", async (req, res) => {
   const [m] = await db.select().from(materials).where(eq(materials.id, req.params.id));
   if (!m) return fail(res, 404, "NOT_FOUND", "资料不存在", req.params.id);
   res.json({ ok: true, data: m });
+});
+
+// ===== 日程列表 =====
+app.get("/api/slots", async (_req, res) => {
+  const rows = await db.select().from(scheduleSlots).orderBy(asc(scheduleSlots.startAt));
+  res.json({ ok: true, data: rows });
+});
+
+// ===== 报告列表 =====
+app.get("/api/reports", async (_req, res) => {
+  const rows = await db.select().from(reports).orderBy(desc(reports.createdAt));
+  res.json({ ok: true, data: rows });
+});
+
+// ===== 资料内问答（带引用）=====
+app.post("/api/ask", async (req, res) => {
+  const question = String(req.body?.question ?? "").trim();
+  if (!question) return fail(res, 400, "INVALID_PARAM", "question 不能为空");
+  const materialId = typeof req.body?.materialId === "string" ? req.body.materialId : undefined;
+  try {
+    res.json({ ok: true, data: await askMaterial(question, materialId) });
+  } catch (e) {
+    fail(res, 502, "TOOL_FAILED", "资料问答失败", String((e as Error).message).slice(0, 200));
+  }
 });
 
 app.get("/api/tasks", async (_req, res) => {
@@ -298,6 +322,17 @@ async function executeRun(runId: string): Promise<ExecResult | null> {
   // 按「步骤在计划里的位置」缓存结果（从 0 开始），$stepN 的 N 就是它。
   // 注意不能用数据库的 idx：那边是从 1 开始的。
   const results = new Map<number, unknown>();
+  // ★ 恢复已完成步骤的结果：确认/跳过之后再次进入 executeRun 时，
+  //   前面 DONE 的步骤不会再执行，但后面的 $stepN 还要引用它们的结果。
+  rows.forEach((st, i) => {
+    if (st.status === "DONE" && st.result) {
+      try {
+        results.set(i, JSON.parse(st.result));
+      } catch {
+        /* 坏结果忽略，后续引用会原样保留并报错 */
+      }
+    }
+  });
   let pos = 0;
 
   for (const st of rows) {
