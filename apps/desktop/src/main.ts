@@ -67,7 +67,7 @@ async function createWindow() {
     height: 860,
     minWidth: 1100,
     minHeight: 700,
-    title: "有谱",
+    title: "课栈",
     webPreferences: { contextIsolation: true, nodeIntegration: false },
   });
 

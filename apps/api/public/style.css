@@ -116,3 +116,20 @@ textarea{width:100%;resize:vertical}
 .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#1f2328;color:#fff;
   padding:9px 16px;border-radius:8px;font-size:13px;opacity:.95;z-index:9}
 .toast.err{background:var(--danger)}
+
+/* 作业 / 资料 切换 */
+.tabs{display:flex;gap:4px}
+.tab{border:1px solid transparent;background:transparent;border-radius:8px;padding:4px 10px;font:inherit;font-size:13px;cursor:pointer;color:var(--muted)}
+.tab.active{background:var(--primary-weak);color:var(--primary);border-color:#cfe0ff}
+
+/* 资料 */
+.col-mid > #material-pane{display:flex;flex-direction:column;flex:1;min-height:0}
+.mats li{flex-direction:column;align-items:stretch;gap:3px;cursor:pointer}
+.mats li:hover{background:#f3f5f8}
+.mats .mrow{display:flex;align-items:center;gap:8px}
+.mats .mtitle{flex:1;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mats .mub{color:var(--muted);font-size:12px;display:flex;gap:8px}
+.mat-detail{border-top:1px solid var(--line);padding:10px 12px;overflow:auto;flex:1;min-height:0;background:#fcfcfd}
+.mat-detail-head{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.mat-detail-head b{flex:1}
+.mat-detail pre{margin:0;white-space:pre-wrap;word-break:break-word;font-family:Consolas,monospace;font-size:12px;line-height:1.7;color:#333}

@@ -1,4 +1,4 @@
-// 有谱 · 前端（原生 JS，无构建）
+// 课栈 CourseStack · 前端（原生 JS，无构建）
 // 依赖接口：/api/courses /api/tasks /api/tools /api/operations
 //          /api/agent/plan /api/runs /api/runs/:id/execute
 //          /api/runs/:id/steps/:stepId/{confirm,skip} /api/runs/:id/undo
@@ -15,6 +15,9 @@ const state = {
   plan: null,
   runId: null,
   awaiting: null,
+  materials: [],
+  matQ: "",
+  tab: "tasks",
 };
 
 /* ---------------- 基础 ---------------- */
@@ -80,6 +83,7 @@ function renderCourses() {
       state.activeCourse = li.dataset.course || null;
       renderCourses();
       renderTasks();
+      if (state.tab === "mats") renderMaterials();
     };
   });
 
@@ -136,6 +140,67 @@ function renderTasks() {
       }
     };
   });
+}
+
+/* ---------------- 渲染：资料 ------------------ */
+
+function renderMaterials() {
+  const ul = $("#material-list");
+  let rows = state.materials;
+  if (state.activeCourse) rows = rows.filter((m) => m.courseId === state.activeCourse);
+  if (state.matQ) {
+    const tokens = state.matQ.split(/\s+/).filter(Boolean);
+    rows = rows.filter((m) => {
+      const hay = `${m.title} ${m.tag ?? ""} ${m.preview ?? ""}`;
+      return tokens.every((t) => hay.includes(t));
+    });
+  }
+
+  if (!rows.length) {
+    ul.innerHTML = `<div class="empty">没有资料${state.matQ ? "匹配「" + esc(state.matQ) + "」" : ""}</div>`;
+    return;
+  }
+
+  ul.innerHTML = rows.map((m) => `
+    <li data-id="${m.id}">
+      <div class="mrow">
+        <span class="mtitle">${esc(m.title)}</span>
+        <span class="tag">${esc((m.ext || "").toUpperCase())}</span>
+      </div>
+      <div class="mub">
+        <span>${esc(courseName(m.courseId))}</span>
+        <span>${m.tag ? esc(m.tag) : "未分类"}</span>
+        <span>${fmt(m.createdAt)}</span>
+      </div>
+      <span class="sargs">${esc(m.preview || "")}</span>
+    </li>`).join("");
+
+  ul.querySelectorAll("li").forEach((li) => {
+    li.onclick = () => showMaterial(li.dataset.id);
+  });
+}
+
+async function showMaterial(id) {
+  try {
+    const m = await api(`/api/materials/${id}`);
+    $("#material-detail").classList.remove("hidden");
+    $("#mat-title").textContent = m.title;
+    $("#mat-content").textContent = m.content || "（无正文）";
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+function switchTab(tab) {
+  state.tab = tab;
+  const isTasks = tab === "tasks";
+  $("#task-list").classList.toggle("hidden", !isTasks);
+  $("#task-add").classList.toggle("hidden", !isTasks);
+  $("#task-chips").classList.toggle("hidden", !isTasks);
+  $("#material-pane").classList.toggle("hidden", isTasks);
+  $("#tab-tasks").classList.toggle("active", isTasks);
+  $("#tab-mats").classList.toggle("active", !isTasks);
+  if (!isTasks) renderMaterials();
 }
 
 /* ---------------- 渲染：操作历史 ---------------- */
@@ -296,8 +361,13 @@ async function loadOps() {
   renderOps();
 }
 
+async function loadMaterials() {
+  state.materials = await api("/api/materials");
+  if (state.tab === "mats") renderMaterials();
+}
+
 async function loadAll() {
-  await Promise.all([loadCourses(), loadTasks(), loadTools(), loadOps()]);
+  await Promise.all([loadCourses(), loadTasks(), loadTools(), loadOps(), loadMaterials()]);
   const dot = $("#conn");
   dot.className = "dot ok";
   dot.title = "后端正常";
@@ -317,6 +387,23 @@ document.querySelectorAll(".chip").forEach((chip) => {
     renderTasks();
   };
 });
+
+$("#tab-tasks").onclick = () => switchTab("tasks");
+$("#tab-mats").onclick = () => switchTab("mats");
+
+$("#btn-mat-search").onclick = () => {
+  state.matQ = $("#mat-q").value.trim();
+  renderMaterials();
+};
+
+$("#mat-q").onkeydown = (e) => {
+  if (e.key === "Enter") {
+    state.matQ = $("#mat-q").value.trim();
+    renderMaterials();
+  }
+};
+
+$("#btn-mat-close").onclick = () => $("#material-detail").classList.add("hidden");
 
 $("#btn-add").onclick = async () => {
   const title = $("#new-title").value.trim();

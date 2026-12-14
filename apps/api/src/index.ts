@@ -5,7 +5,7 @@ import cors from "cors";
 import { eq, desc, asc } from "drizzle-orm";
 import { CreateTaskInput, PatchTaskInput, ToolDefs, type ToolName } from "@xueqi/shared";
 import { db } from "./db/client";
-import { courses, tasks, operations, runs, steps } from "./db/schema";
+import { courses, tasks, operations, runs, steps, materials } from "./db/schema";
 import { runTool, revert, ToolError } from "./tools";
 import { askAgent, makePlan } from "./agent";
 import { ensureSchema, seedIfEmpty } from "./db/bootstrap";
@@ -20,19 +20,54 @@ const fail = (res: any, status: number, code: string, message: string, hint = ""
 
 app.get("/", (_req, res) => {
   res.type("html").send(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
-<title>有谱</title></head><body style="font-family:system-ui;padding:40px;line-height:1.9">
+<title>课栈</title></head><body style="font-family:system-ui;padding:40px;line-height:1.9">
 <h1>✅ 后端已启动</h1>
 <p><a href="/api/health">/api/health</a> <a href="/api/courses">/api/courses</a> <a href="/api/tasks">/api/tasks</a> <a href="/api/runs">/api/runs</a></p>
 </body></html>`);
 });
 
 app.get("/api/health", (_req, res) => {
-  res.json({ ok: true, data: { name: "有谱", version: "0.1.0", time: new Date().toISOString() } });
+  res.json({ ok: true, data: { name: "课栈", version: "0.1.0", time: new Date().toISOString() } });
 });
 
 app.get("/api/courses", async (_req, res) => {
   const rows = await db.select().from(courses);
   res.json({ ok: true, data: rows });
+});
+
+// ===== 资料列表（不含正文，省流量）=====
+app.get("/api/materials", async (req, res) => {
+  const rows = await db.select().from(materials);
+  const courseId = typeof req.query.courseId === "string" ? req.query.courseId : "";
+  const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
+  const filtered = rows.filter((m) => {
+    if (courseId && m.courseId !== courseId) return false;
+    if (q) {
+      const hay = `${m.title} ${m.tag ?? ""} ${String(m.content ?? "").slice(0, 400)}`;
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+  res.json({
+    ok: true,
+    data: filtered.map((m) => ({
+      id: m.id,
+      courseId: m.courseId,
+      title: m.title,
+      ext: m.ext,
+      tag: m.tag,
+      size: m.size,
+      preview: String(m.content ?? "").slice(0, 160),
+      createdAt: m.createdAt,
+    })),
+  });
+});
+
+// ===== 单份资料正文 =====
+app.get("/api/materials/:id", async (req, res) => {
+  const [m] = await db.select().from(materials).where(eq(materials.id, req.params.id));
+  if (!m) return fail(res, 404, "NOT_FOUND", "资料不存在", req.params.id);
+  res.json({ ok: true, data: m });
 });
 
 app.get("/api/tasks", async (_req, res) => {

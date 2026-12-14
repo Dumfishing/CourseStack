@@ -45,7 +45,7 @@ export async function askAgent(text: string) {
       {
         role: "system",
         content:
-          `今天是 ${new Date().toISOString()}。你是「有谱」的助手，只能调用给定工具。\n` +
+          `今天是 ${new Date().toISOString()}。你是「课栈」的助手，只能调用给定工具。\n` +
           "规则：\n" +
           "1. 不要反复追问。能合理推断的就推断，并在 reply 里说明你的假设。\n" +
           "2. “这周五”“明天”“下周一”等相对时间，先按今天的日期换算成 YYYY-MM-DDTHH:mm:00 再填。\n" +
@@ -119,72 +119,114 @@ export async function makePlan(text: string): Promise<PlanResult> {
   const cs = await db.select().from(courses);
   const courseLine = cs.map((c) => `${c.name}(id=${c.id})`).join("；");
 
+  const toolList = (Object.keys(ToolDefs) as ToolName[])
+    .map((n) => {
+      const def = (ToolDefs as Record<string, { args: z.ZodTypeAny; describe: (a: unknown) => string }>)[n];
+      const js = z.toJSONSchema(def.args) as { properties?: Record<string, unknown> };
+      const props = js?.properties ? Object.keys(js.properties).join("、") : "";
+      return `${n}(${props})`;
+    })
+    .join("；");
+
+  const system =
+    "你是「课栈」的任务规划器。把用户的一句话拆成可执行的步骤，只输出 JSON，不要任何解释文字。\n" +
+    `今天是 ${new Date().toISOString()}。相对时间（这周五、明天、下周一）先换算成 ISO 格式再填，例如 2026-12-12T23:59:00+08:00。\n` +
+    `可用课程：${courseLine || "（暂无）"}\n` +
+    "\n" +
+    '输出格式：{"intent":"schedule","clarify":[],"steps":[{"tool":"工具名","args":{},"reason":"这一步为什么"}]}\n' +
+    "\n" +
+    "规则：\n" +
+    "1. 一步只做一件事，不要重复；总步数不超过 8 步。\n" +
+    "2. tool 必须是下面列出的工具之一，名字要精确，不许自创。\n" +
+    "3. 每个 step 的 args 必须符合该工具的参数要求，不要多写字段；没有的参数就不要写。\n" +
+    "4. 先定 intent：archive（整理归类）/ schedule（排期）/ report（生成或查询汇总）/ unknown。只要能归入前三类，就不许填 unknown。\n" +
+    "5. 只有「要做什么动作」都不明确时才填 unknown（例如「把资料弄一下」）；此时 steps 必须是空数组 []，clarify 里列 1-3 个要问的问题。\n" +
+    "6. 缺「哪门课 / 哪份资料」这类参数时，不要问用户，先安排一步 search_materials 查询，再继续。\n" +
+    "7. 涉及具体资料的任务（archive/schedule/report），第一步一律用 search_materials；课程 id 已在上面的「可用课程」里给出，不要先调 list_courses（只有用户明确要求查看课程列表时才用 list_courses）。\n" +
+    "8. intent 为 schedule 时，steps 中必须至少包含 1 个 create_task。\n" +
+    "9. report 类任务必须先 search_materials，再 generate_report。\n" +
+    "10. 不得编造 id。课程 id 只能用上面「可用课程」里给出的；资料 id、任务 id 你在规划时不知道，\n" +
+    '    要写成 "$stepN" 引用第 N 步的结果（从 0 开始），并在它之前安排产出该 id 的步骤。\n' +
+    '    例：第 0 步 search_materials，第 1 步 extract_todos 的 materialIds 写 ["$step0"]。\n' +
+    '    绝对不要写中文占位符（如「待确认」），那会让执行直接失败。\n' +
+    `11. 可用工具及参数：${toolList}\n` +
+    "12. create_task 只接受 courseId、title、dueAt、priority、materialId 这几个字段；\n" +
+    "    title 必须是直接写出来的中文标题（例如「树与二叉树实验报告」），不要写 $stepN，也不要写 todos 之类的其他字段。\n" +
+    "    从资料里提取作业时，按 extract_todos 的结果人工概括几个作业标题，每个作业单独一步 create_task。\n" +
+    "13. 不要把 extract_todos 的返回值整包塞进 create_task；extract_todos 只读、不落库。";
+
+  const userMsg = { role: "user" as const, content: text };
+  const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
+    { role: "system", content: system },
+    userMsg,
+  ];
+
   const llm = getLlm();
-  const res = await llm.chat.completions.create({
-    model: MODEL,
-    response_format: { type: "json_object" },
-    messages: [
-      {
-        role: "system",
-        content:
-          "你是「有谱」的任务规划器。把用户的一句话拆成可执行的步骤，只输出 JSON，不要任何解释文字。\n" +
-          `今天是 ${new Date().toISOString()}。相对时间（这周五、明天、下周一）先换算成 ISO 格式再填，例如 2026-12-12T23:59:00+08:00。\n` +
-          `可用课程：${courseLine || "（暂无）"}\n` +
-          "\n" +
-          '输出格式：{"intent":"schedule","clarify":[],"steps":[{"tool":"工具名","args":{},"reason":"这一步为什么"}]}\n' +
-          "\n" +
-          "规则：\n" +
-          "1. 一步只做一件事，不要重复；总步数不超过 8 步。\n" +
-          "2. tool 必须是下面列出的工具之一，名字要精确，不许自创。\n" +
-          "3. 每个 step 的 args 必须符合该工具的参数要求，不要多写字段。\n" +
-          "4. 先定 intent：archive（整理归类）/ schedule（排期）/ report（生成或查询汇总）/ unknown。只要能归入前三类，就不许填 unknown。\n" +
-          "5. 只有「要做什么动作」都不明确时才填 unknown（例如「把资料弄一下」）；此时 steps 必须是空数组 []，clarify 里列 1-3 个要问的问题。\n" +
-          "6. 缺「哪门课 / 哪份资料」这类参数时，不要问用户，先安排一步 search_materials 查询，再继续。\n" +
-          "7. 涉及具体资料的任务，第一步必须是 search_materials（用户只问课程列表时除外）。\n" +
-          "8. intent 为 schedule 时，steps 中必须至少包含 1 个 create_task。\n" +
-          "9. report 类任务必须先 search_materials，再 generate_report。\n" +
-          "10. 不得编造 id。课程 id 只能用上面「可用课程」里给出的；资料 id、任务 id 你在规划时不知道，\n" +
-          '    要写成 "$stepN" 引用第 N 步的结果（从 0 开始），并在它之前安排产出该 id 的步骤。\n' +
-          '    例：第 0 步 search_materials，第 1 步 extract_todos 的 materialIds 写 ["$step0"]。\n' +
-          '    绝对不要写中文占位符（如「待确认」），那会让执行直接失败。\n' +
-          `11. 可用工具：${tools.map((t) => t.function.name).join("、")}`,
-      },
-      { role: "user", content: text },
-    ],
-  });
+  let lastErr = "";
 
-  const raw = res.choices[0]?.message?.content ?? "{}";
-  let parsedJson: unknown;
-  try {
-    parsedJson = JSON.parse(raw);
-  } catch {
-    throw new Error("模型没有返回合法 JSON");
-  }
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = await llm.chat.completions.create({
+      model: MODEL,
+      response_format: { type: "json_object" },
+      messages,
+    });
 
-  const parsed = PlanSchema.safeParse(parsedJson);
-  if (!parsed.success) {
-    throw new Error(
-      "计划格式不合法：" +
+    const raw = res.choices[0]?.message?.content ?? "{}";
+
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(raw);
+    } catch {
+      lastErr = "模型没有返回合法 JSON";
+      messages.push({ role: "assistant", content: raw });
+      messages.push({ role: "user", content: `上次输出不是合法 JSON（${lastErr}）。请只输出修正后的完整 JSON。` });
+      continue;
+    }
+
+    const parsed = PlanSchema.safeParse(parsedJson);
+    if (!parsed.success) {
+      lastErr =
+        "计划格式不合法：" +
         parsed.error.issues
           .map((i: { path: PropertyKey[]; message: string }) => `${i.path.join(".")}: ${i.message}`)
-          .join("; "),
-    );
-  }
+          .join("; ");
+      messages.push({ role: "assistant", content: raw });
+      messages.push({ role: "user", content: `上次输出不合格：${lastErr}。请只输出修正后的完整 JSON。` });
+      continue;
+    }
 
-  // 逐个校验：工具必须存在，参数必须符合该工具的定义
-  for (const s of parsed.data.steps) {
-    const def = (ToolDefs as Record<string, { args: z.ZodTypeAny }>)[s.tool];
-    if (!def) throw new Error(`模型编造了不存在的工具：${s.tool}`);
-    const check = def.args.safeParse(s.args);
-    if (!check.success) {
-      throw new Error(
-        `工具 ${s.tool} 参数不合法：` +
+    // 逐个校验：工具必须存在，参数必须符合该工具的定义
+    let stepErr: string | null = null;
+    for (const s of parsed.data.steps) {
+      const def = (ToolDefs as Record<string, { args: z.ZodTypeAny }>)[s.tool];
+      if (!def) {
+        stepErr = `模型编造了不存在的工具：${s.tool}`;
+        break;
+      }
+      const check = def.args.safeParse(s.args);
+      if (!check.success) {
+        stepErr =
+          `工具 ${s.tool} 参数不合法：` +
           check.error.issues
             .map((i: { path: PropertyKey[]; message: string }) => `${i.path.join(".")}: ${i.message}`)
-            .join("; "),
-      );
+            .join("; ") +
+          `（args=${JSON.stringify(s.args)}）`;
+        break;
+      }
     }
+
+    if (stepErr) {
+      lastErr = stepErr;
+      messages.push({ role: "assistant", content: raw });
+      messages.push({
+        role: "user",
+        content: `上次输出不合格：${stepErr}。请只输出修正后的完整 JSON，并严格遵守可用工具及参数列表。`,
+      });
+      continue;
+    }
+
+    return { ...parsed.data, usage: res.usage ?? null };
   }
 
-  return { ...parsed.data, usage: res.usage ?? null };
+  throw new Error(lastErr || "模型多次返回不合格计划");
 }

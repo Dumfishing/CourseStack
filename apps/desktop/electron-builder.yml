@@ -1,5 +1,5 @@
 appId: com.xueqi.butler
-productName: 有谱
+productName: 课栈
 directories:
   output: dist
 files:

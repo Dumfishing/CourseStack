@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>有谱 · 学期资料与作业管家</title>
+<title>课栈 CourseStack · 学习资料与作业管家</title>
 <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
 
 <header class="topbar">
   <div class="brand">
-    <span class="logo">有谱</span>
-    <span class="slogan">动手之前，先有谱</span>
+    <span class="logo">课栈</span>
+    <span class="slogan">CourseStack · 计划先摊开，再动手</span>
   </div>
   <div class="actions">
     <span id="conn" class="dot" title="后端状态"></span>
@@ -38,18 +38,21 @@
     </section>
   </aside>
 
-  <!-- 中：作业 -->
+  <!-- 中：作业 / 资料 -->
   <section class="pane col-mid">
     <div class="pane-head">
-      <h2>作业</h2>
-      <div class="chips">
+      <div class="tabs">
+        <button class="tab active" id="tab-tasks">作业</button>
+        <button class="tab" id="tab-mats">资料</button>
+      </div>
+      <div class="chips" id="task-chips">
         <button class="chip active" data-filter="all">全部</button>
         <button class="chip" data-filter="TODO">待办</button>
         <button class="chip" data-filter="DONE">已完成</button>
       </div>
     </div>
     <ul id="task-list" class="list tasks"></ul>
-    <div class="task-add">
+    <div class="task-add" id="task-add">
       <input id="new-title" placeholder="新建作业，例如：实验3 图遍历" />
       <select id="new-course"></select>
       <select id="new-priority">
@@ -58,6 +61,22 @@
         <option value="3">低</option>
       </select>
       <button id="btn-add" class="btn primary">添加</button>
+    </div>
+
+    <!-- 资料面板 -->
+    <div id="material-pane" class="hidden">
+      <div class="task-add">
+        <input id="mat-q" placeholder="搜索资料，例如：二叉树 / 截止时间" />
+        <button id="btn-mat-search" class="btn">搜索</button>
+      </div>
+      <ul id="material-list" class="list mats"></ul>
+      <div id="material-detail" class="mat-detail hidden">
+        <div class="mat-detail-head">
+          <b id="mat-title"></b>
+          <button id="btn-mat-close" class="btn small ghost">收起</button>
+        </div>
+        <pre id="mat-content"></pre>
+      </div>
     </div>
   </section>
 

@@ -98,7 +98,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, "127.0.0.1", () => {
-  console.log(`学期管家 检索服务已启动：http://127.0.0.1:${PORT}`);
+  console.log(`课栈 CourseStack 检索服务已启动：http://127.0.0.1:${PORT}`);
   console.log(`  GET http://127.0.0.1:${PORT}/api/health`);
   console.log(`  GET http://127.0.0.1:${PORT}/api/materials/search?q=KVL`);
   console.log(`  POST http://127.0.0.1:${PORT}/api/ask  {"question":"..."}`);
