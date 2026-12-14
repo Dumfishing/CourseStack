@@ -1,9 +1,31 @@
 {
-    "name": "xieqi-butler",
-    "private": "true",
-    "version": "0.1.0",
-    "scripts": {
-        "dev": "pnpm -F @xueqi/api dev",
-        "start": "pnpm -F @xueqi/api start"
-    }
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "pdf": "tsx src/parse/cli.ts",
+    "scan": "tsx src/pipeline/cli.ts",
+    "try": "tsx src/w1/try.ts",
+    "check": "tsc --noEmit",
+    "terms": "tsx src/search/try-terms.ts",
+    "index": "tsx src/search/cli.ts",
+    "search": "tsx src/search/try-search.ts",
+    "server": "tsx src/server/http.ts",
+    "ask": "tsx src/qa/cli.ts",
+    "cite": "tsx src/qa/try-citations.ts",
+    "eval": "tsx src/eval/run.ts",
+    "parse": "tsx src/parse/cli-all.ts",
+    "parse-eval": "tsx src/eval/parse-success.ts",
+    "dbstat": "tsx src/eval/dbstat.ts",
+    "qtest": "tsx src/search/try-query.ts",
+    "bench": "tsx src/eval/bench.ts",
+    "explain": "tsx src/eval/explain.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "tsx": "^4.23.15"
+  },
+  "dependencies": {
+    "mammoth": "^1.13.0",
+    "pdfjs-dist": "5.7.284"
+  }
 }
