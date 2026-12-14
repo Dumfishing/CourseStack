@@ -31,6 +31,16 @@ export const materials = sqliteTable("materials", {
   createdAt: text("created_at").notNull(),
 });
 
+export const materialChunks = sqliteTable("material_chunks", {
+  id: text("id").primaryKey(),
+  materialId: text("material_id").notNull(),
+  seq: integer("seq").notNull(),
+  text: text("text").notNull(),
+  label: text("label").notNull(),
+  locatorKind: text("locator_kind"),
+  locatorValue: integer("locator_value"),
+});
+
 export const scheduleSlots = sqliteTable("schedule_slots", {
   id: text("id").primaryKey(),
   taskId: text("task_id").notNull(),

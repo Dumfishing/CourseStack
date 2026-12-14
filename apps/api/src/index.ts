@@ -5,7 +5,7 @@ import cors from "cors";
 import { eq, desc, asc } from "drizzle-orm";
 import { CreateTaskInput, PatchTaskInput, ToolDefs, type ToolName } from "@xueqi/shared";
 import { db } from "./db/client";
-import { courses, tasks, operations, runs, steps, materials, scheduleSlots, reports } from "./db/schema";
+import { courses, tasks, operations, runs, steps, materials, materialChunks, scheduleSlots, reports } from "./db/schema";
 import { runTool, revert, ToolError } from "./tools";
 import { askAgent, makePlan, askMaterial } from "./agent";
 import { ensureSchema, seedIfEmpty } from "./db/bootstrap";
@@ -68,6 +68,16 @@ app.get("/api/materials/:id", async (req, res) => {
   const [m] = await db.select().from(materials).where(eq(materials.id, req.params.id));
   if (!m) return fail(res, 404, "NOT_FOUND", "资料不存在", req.params.id);
   res.json({ ok: true, data: m });
+});
+
+// ===== 某份资料的分块（乙的解析结果，带定位标签）=====
+app.get("/api/materials/:id/chunks", async (req, res) => {
+  const rows = await db
+    .select()
+    .from(materialChunks)
+    .where(eq(materialChunks.materialId, req.params.id))
+    .orderBy(asc(materialChunks.seq));
+  res.json({ ok: true, data: rows });
 });
 
 // ===== 日程列表 =====

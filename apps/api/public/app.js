@@ -190,6 +190,20 @@ async function showMaterial(id) {
     $("#material-detail").classList.remove("hidden");
     $("#mat-title").textContent = m.title;
     $("#mat-content").textContent = m.content || "（无正文）";
+    // 乙的分块结果：定位标签 + 每段原文
+    try {
+      const chunks = await api(`/api/materials/${id}/chunks`);
+      const box = $("#mat-chunks");
+      const list = $("#mat-chunk-list");
+      if (chunks && chunks.length) {
+        box.classList.remove("hidden");
+        list.innerHTML = chunks
+          .map((c) => `<div class="chunk"><span class="clabel">${esc(c.label)}</span><span class="ctext">${esc(c.text)}</span></div>`)
+          .join("");
+      } else {
+        box.classList.add("hidden");
+      }
+    } catch { /* 没有分块不影响正文查看 */ }
   } catch (e) {
     toast(e.message, true);
   }
@@ -212,7 +226,10 @@ async function askAboutMaterial() {
     let text = data.answer || "";
     if (data.refused) text = data.answer || "资料里没有找到相关内容。";
     if (data.citations && data.citations.length) {
-      text += "\n\n引用：\n" + data.citations.map((c) => `· [${c.title}] ${c.excerpt}`).join("\n");
+      text += "\n\n引用：\n" + data.citations.map((c) => `· [${c.label || c.title}] ${c.excerpt}`).join("\n");
+    }
+    if (data.hits && data.hits.length) {
+      text += "\n\n检索到的片段：\n" + data.hits.map((h) => `· ${h.title} ${h.label}（score=${Number(h.score).toFixed(2)}）`).join("\n");
     }
     pre.textContent = text;
   } catch (e) {

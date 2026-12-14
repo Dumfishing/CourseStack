@@ -144,3 +144,9 @@ textarea{width:100%;resize:vertical}
 .mat-ask{display:flex;gap:6px;margin-top:8px}
 .mat-ask input{flex:1}
 .empty{color:var(--muted);font-size:12px;padding:14px 8px;text-align:center}
+/* 原文分块（乙的解析结果） */
+.chunk-head{margin-top:10px;font-size:12px;font-weight:700;color:var(--muted)}
+.chunk-list{display:flex;flex-direction:column;gap:4px;margin-top:6px}
+.chunk{display:flex;gap:8px;padding:5px 7px;border:1px solid var(--line);border-radius:7px;background:#fff;font-size:12px;line-height:1.55}
+.chunk .clabel{flex:0 0 auto;color:var(--primary);font-weight:700;white-space:nowrap}
+.chunk .ctext{flex:1;color:#333;word-break:break-word}

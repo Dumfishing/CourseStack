@@ -79,6 +79,15 @@ const DDL = [
     content    TEXT,
     created_at TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS material_chunks (
+    id            TEXT PRIMARY KEY,
+    material_id   TEXT NOT NULL,
+    seq           INTEGER NOT NULL,
+    text          TEXT NOT NULL,
+    label         TEXT NOT NULL,
+    locator_kind  TEXT,
+    locator_value INTEGER
+  )`,
 ];
 
 /** 启动时确保表结构存在（幂等） */

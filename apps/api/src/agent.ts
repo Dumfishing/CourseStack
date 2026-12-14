@@ -5,7 +5,8 @@ import OpenAI from "openai";
 import { z } from "zod";
 import { ToolDefs, type ToolName } from "@xueqi/shared";
 import { db } from "./db/client";
-import { courses, materials } from "./db/schema";
+import { asc } from "drizzle-orm";
+import { courses, materials, materialChunks } from "./db/schema";
 import { runTool } from "./tools";
 
 const MODEL = process.env.LLM_MODEL ?? "deepseek-chat";
@@ -230,38 +231,49 @@ export async function makePlan(text: string): Promise<PlanResult> {
 
   throw new Error(lastErr || "模型多次返回不合格计划");
 }
-/* ===================== 资料内问答（带引用，基于主库 materials） ===================== */
+/* ===================== 资料内问答（乙的分块 + 定位标签，带引用） ===================== */
+
+function bigrams(text: string): string[] {
+  const out: string[] = [];
+  for (const seg of text.split(/[^\u4e00-\u9fa5A-Za-z0-9]+/).filter(Boolean)) {
+    if (/^[\u4e00-\u9fa5]+$/.test(seg)) {
+      if (seg.length === 1) out.push(seg);
+      for (let i = 0; i < seg.length - 1; i++) out.push(seg.slice(i, i + 2));
+    } else {
+      out.push(seg.toLowerCase());
+    }
+  }
+  return Array.from(new Set(out));
+}
 
 export async function askMaterial(question: string, materialId?: string) {
   const q = question.trim();
-  const all = await db.select().from(materials);
-  const pool = materialId ? all.filter((m) => m.id === materialId) : all;
-  // 中文按 2 字切片匹配（“作业截止时间” → 作业/业截/截止/止时/时间），避免整句匹配不上
-  const grams: string[] = [];
-  for (const seg of q.split(/[^\u4e00-\u9fa5A-Za-z0-9]+/).filter(Boolean)) {
-    if (/^[\u4e00-\u9fa5]+$/.test(seg)) {
-      if (seg.length === 1) grams.push(seg);
-      for (let i = 0; i < seg.length - 1; i++) grams.push(seg.slice(i, i + 2));
-    } else {
-      grams.push(seg.toLowerCase());
-    }
-  }
-  const tokens = Array.from(new Set(grams));
-  const scored = pool
-    .map((m) => {
-      const hay = `${m.title} ${m.content ?? ""}`;
+  const tokens = bigrams(q);
+  const allMats = await db.select().from(materials);
+  const matById = new Map(allMats.map((m) => [m.id, m]));
+  let chunks = await db.select().from(materialChunks).orderBy(asc(materialChunks.seq));
+  if (materialId) chunks = chunks.filter((c) => c.materialId === materialId);
+
+  const scored = chunks
+    .map((c) => {
+      const mat = matById.get(c.materialId);
+      const hay = `${mat?.title ?? ""} ${c.text}`;
       let score = 0;
       for (const t of tokens) if (hay.includes(t)) score++;
-      return { m, score };
+      return { c, mat, score };
     })
-    .sort((a, b) => b.score - a.score);
-  const picked = scored.filter((x) => x.score > 0).slice(0, 3);
-  if (picked.length === 0) {
-    return { question: q, refused: true, answer: "资料里没有找到相关内容。", citations: [] as { title: string; excerpt: string }[] };
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 5);
+
+  if (scored.length === 0) {
+    return { question: q, refused: true, answer: "资料里没有找到相关内容。", citations: [], hits: [] };
   }
-  const passages = picked
-    .map(({ m }) => `【${m.title}】\n${String(m.content ?? "").slice(0, 3000)}`)
+
+  const passages = scored
+    .map(({ c, mat }) => `[${mat?.title ?? ""} ${c.label}]\n${c.text}`)
     .join("\n\n");
+
   const llm = getLlm();
   const res = await llm.chat.completions.create({
     model: MODEL,
@@ -270,18 +282,38 @@ export async function askMaterial(question: string, materialId?: string) {
       {
         role: "system",
         content:
-          "你是「课栈」的资料助手。只依据给定的资料段落回答，不要编造。" +
-          "每个结论后用 [资料标题] 标注引用；资料里没有的信息，回答「资料里没有找到相关内容。」",
+          "你是「课栈」的资料助手。只依据给定的资料片段回答，不要编造。\n" +
+          "回答中的引用必须原样使用给出的方括号标签，例如 [第3章 树与二叉树.docx 第4段]。\n" +
+          "每个结论后面标注引用；资料里没有的信息，回答「资料里没有找到相关内容。」",
       },
-      { role: "user", content: `资料：\n${passages}\n\n问题：${q}` },
+      { role: "user", content: `资料片段：\n${passages}\n\n问题：${q}` },
     ],
   });
   const answer = res.choices[0]?.message?.content?.trim() ?? "";
-  const citations = picked
-    .filter(({ m }) => answer.includes(`[${m.title}]`))
-    .map(({ m }) => ({ title: m.title, excerpt: String(m.content ?? "").slice(0, 120) }));
+
+  // 只认“这次给它的片段”里的标签，编出来的引用直接丢掉
+  const citations: { label: string; title: string; excerpt: string }[] = [];
+  const seen = new Set<string>();
+  for (const { c, mat } of scored) {
+    const label = `${mat?.title ?? ""} ${c.label}`;
+    if (answer.includes(`[${label}]`) && !seen.has(label)) {
+      seen.add(label);
+      citations.push({ label, title: mat?.title ?? "", excerpt: c.text.slice(0, 120) });
+    }
+  }
   if (citations.length === 0) {
-    return { question: q, refused: true, answer: "资料里没有找到相关内容。", citations: [] };
+    return {
+      question: q,
+      refused: true,
+      answer: "资料里没有找到相关内容。",
+      citations: [],
+      hits: scored.slice(0, 3).map(({ c, mat, score }) => ({
+        title: mat?.title ?? "",
+        label: c.label,
+        score,
+        excerpt: c.text.slice(0, 120),
+      })),
+    };
   }
   return { question: q, refused: false, answer, citations };
 }
