@@ -7,177 +7,233 @@
 <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
+<div class="app">
 
-<header class="topbar">
-  <div class="brand">
-    <span class="logo">课栈</span>
-    <span class="slogan">CourseStack · 计划先摊开，再动手</span>
-  </div>
-  <div class="actions">
-    <span id="conn" class="dot" title="后端状态"></span>
-    <button id="btn-refresh" class="btn ghost">刷新</button>
-  </div>
-</header>
+  <!-- 左：导航 -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-logo">课</div>
+      <div class="brand-text"><b>课栈</b><span>CourseStack</span></div>
+    </div>
 
-<main class="layout">
+    <nav class="nav">
+      <button class="nav-item active" data-view="overview"><span class="nav-ico">▦</span><span class="nav-label">总览</span></button>
+      <button class="nav-item" data-view="tasks"><span class="nav-ico">☑</span><span class="nav-label">作业</span><span class="nav-count" id="nav-tasks-count">0</span></button>
+      <button class="nav-item" data-view="materials"><span class="nav-ico">▤</span><span class="nav-label">资料</span><span class="nav-count" id="nav-mats-count">0</span></button>
+      <button class="nav-item" data-view="slots"><span class="nav-ico">◷</span><span class="nav-label">日程</span><span class="nav-count" id="nav-slots-count">0</span></button>
+      <button class="nav-item" data-view="reports"><span class="nav-ico">▥</span><span class="nav-label">报告</span><span class="nav-count" id="nav-reports-count">0</span></button>
+    </nav>
 
-  <!-- 左：课程 + 操作历史 -->
-  <aside class="col-left">
-    <section class="pane">
-      <div class="pane-head">
-        <h2>课程</h2><span id="course-count" class="badge">0</span>
-      </div>
-      <ul id="course-list" class="list"></ul>
-    </section>
+    <div class="side-block">
+      <div class="side-title">操作历史 <span id="op-count" class="badge">0</span></div>
+      <ul id="op-list" class="op-list"></ul>
+    </div>
 
-    <section class="pane grow">
-      <div class="pane-head">
-        <h2>操作历史</h2><span id="op-count" class="badge">0</span>
-      </div>
-      <ul id="op-list" class="list ops"></ul>
-    </section>
+    <div class="side-foot">
+      <div class="side-note">本地优先 · 数据保存在本机</div>
+      <div class="side-ver">课栈 CourseStack v0.1.0</div>
+    </div>
   </aside>
 
-  <!-- 中：作业 / 资料 -->
-  <section class="pane col-mid">
-    <div class="pane-head">
-      <div class="tabs">
-        <button class="tab active" id="tab-tasks">作业</button>
-        <button class="tab" id="tab-mats">资料</button>
-        <button class="tab" id="tab-slots">日程</button>
-        <button class="tab" id="tab-reports">报告</button>
+  <!-- 中：工作区 -->
+  <main class="main">
+    <header class="topbar">
+      <div class="topbar-title" id="view-title">总览</div>
+      <div class="topbar-right">
+        <span id="conn" class="dot" title="后端状态"></span>
+        <button id="btn-refresh" class="btn ghost">刷新</button>
       </div>
-      <div class="chips" id="task-chips">
-        <button class="chip active" data-filter="all">全部</button>
-        <button class="chip" data-filter="TODO">待办</button>
-        <button class="chip" data-filter="DONE">已完成</button>
-      </div>
-    </div>
-    <ul id="task-list" class="list tasks"></ul>
-    <div class="task-add" id="task-add">
-      <input id="new-title" placeholder="新建作业，例如：实验3 图遍历" />
-      <select id="new-course"></select>
-      <select id="new-priority">
-        <option value="1">高</option>
-        <option value="2" selected>中</option>
-        <option value="3">低</option>
-      </select>
-      <button id="btn-add" class="btn primary">添加</button>
-    </div>
+    </header>
 
-    <!-- 资料面板 -->
-    <div id="material-pane" class="hidden">
-      <div class="task-add">
-        <input id="mat-q" placeholder="搜索资料，例如：二叉树 / 截止时间" />
-        <button id="btn-mat-search" class="btn">搜索</button>
+    <!-- 总览 -->
+    <section class="view" id="view-overview">
+      <div class="hero">
+        <div>
+          <div class="hero-kicker" id="today-line"></div>
+          <h1 id="greet">同学，你好。</h1>
+          <p class="hero-sub">资料、作业、日程 —— 一句话交给课栈，先看计划再执行。</p>
+        </div>
+        <div class="hero-actions">
+          <button class="btn primary" id="hero-plan">试试一句话</button>
+          <button class="btn ghost" id="hero-report">生成本周周报</button>
+        </div>
       </div>
-      <ul id="material-list" class="list mats"></ul>
-      <div id="material-detail" class="mat-detail hidden">
-        <div class="mat-detail-head">
-          <b id="mat-title"></b>
+
+      <div class="kpi-row" id="kpi-row"></div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head"><h3>即将到期</h3><button class="link" data-goto="tasks">全部作业 →</button></div>
+          <ul id="overview-due" class="due-list"></ul>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>日程安排</h3><button class="link" data-goto="slots">全部日程 →</button></div>
+          <ul id="overview-slots" class="simple-list"></ul>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>最近资料</h3><button class="link" data-goto="materials">全部资料 →</button></div>
+          <div id="overview-materials" class="mini-mats"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>使用提示</h3></div>
+          <ul class="tips">
+            <li>本地已索引 <b id="tip-mats">0</b> 份课程资料，支持 PDF / DOCX / PPTX / TXT。</li>
+            <li>删除作业、移动资料、排日程这类操作会<b>先停下来等你确认</b>。</li>
+            <li>执行完可以点「撤销全部」，或在左侧操作历史里单步撤销。</li>
+            <li>AI 只能调用 8 个受控工具，不能直接读写数据库或文件系统。</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- 作业 -->
+    <section class="view hidden" id="view-tasks">
+      <div class="view-toolbar">
+        <div class="chips" id="task-chips">
+          <button class="chip active" data-filter="all">全部</button>
+          <button class="chip" data-filter="TODO">待办</button>
+          <button class="chip" data-filter="DONE">已完成</button>
+        </div>
+        <div class="chips" id="task-course-chips"></div>
+      </div>
+      <ul id="task-list" class="task-list"></ul>
+      <div class="task-add">
+        <input id="new-title" placeholder="新建作业，例如：实验3 图遍历" />
+        <select id="new-course"></select>
+        <select id="new-priority">
+          <option value="1">高</option>
+          <option value="2" selected>中</option>
+          <option value="3">低</option>
+        </select>
+        <button id="btn-add" class="btn primary">添加</button>
+      </div>
+    </section>
+
+    <!-- 资料 -->
+    <section class="view hidden" id="view-materials">
+      <div class="view-toolbar">
+        <div class="search-box">
+          <input id="mat-q" placeholder="搜索资料，例如：二叉树 / 截止时间" />
+          <button id="btn-mat-search" class="btn small">搜索</button>
+        </div>
+        <div class="chips" id="mat-course-chips"></div>
+      </div>
+      <ul id="material-list" class="mat-list"></ul>
+
+      <div id="material-detail" class="detail hidden">
+        <div class="detail-head">
+          <div class="detail-title"><b id="mat-title"></b><span id="mat-meta" class="hint"></span></div>
           <button id="btn-mat-close" class="btn small ghost">收起</button>
         </div>
+        <div class="detail-tabs">
+          <button class="dt active" id="dtab-content">正文</button>
+          <button class="dt" id="dtab-chunks">原文分块（乙的解析）</button>
+        </div>
         <pre id="mat-content"></pre>
-        <div id="mat-chunks" class="hidden">
-          <div class="chunk-head">原文分块（乙的解析结果，带定位标签）</div>
-          <div id="mat-chunk-list" class="chunk-list"></div>
+        <div id="mat-chunks" class="hidden"><div id="mat-chunk-list" class="chunk-list"></div></div>
+        <div class="ask-row">
+          <input id="ask-q" placeholder="问这份资料：例如 作业截止时间是什么？" />
+          <button id="btn-ask-mat" class="btn primary">提问</button>
+        </div>
+        <div id="ask-answer" class="answer hidden">
+          <div class="detail-head"><b>资料问答（带引用）</b><button id="btn-ask-close" class="btn small ghost">收起</button></div>
+          <pre id="ask-answer-text"></pre>
         </div>
       </div>
-      <div class="mat-ask">
-        <input id="ask-q" placeholder="问这份资料：例如 作业截止时间是什么？" />
-        <button id="btn-ask-mat" class="btn primary">提问</button>
-      </div>
-      <div id="ask-answer" class="mat-detail hidden">
-        <div class="mat-detail-head">
-          <b>资料问答（带引用）</b>
-          <button id="btn-ask-close" class="btn small ghost">收起</button>
-        </div>
-        <pre id="ask-answer-text"></pre>
-      </div>
-    </div>
+    </section>
 
-    <!-- 日程面板 -->
-    <div id="slot-pane" class="hidden">
-      <div class="task-add">
-        <span class="hint" style="margin:6px 4px">由 AI 的 create_schedule_slot 工具创建（需确认）</span>
-      </div>
-      <ul id="slot-list" class="list slots"></ul>
-    </div>
+    <!-- 日程 -->
+    <section class="view hidden" id="view-slots">
+      <div class="hint-line">由 AI 的 create_schedule_slot 工具创建（需确认）</div>
+      <ul id="slot-list" class="slot-list"></ul>
+    </section>
 
-    <!-- 报告面板 -->
-    <div id="report-pane" class="hidden">
-      <div class="task-add">
-        <span class="hint" style="margin:6px 4px">由 AI 的 generate_report 工具生成</span>
-      </div>
-      <ul id="report-list" class="list"></ul>
-      <div id="report-detail" class="mat-detail hidden">
-        <div class="mat-detail-head">
+    <!-- 报告 -->
+    <section class="view hidden" id="view-reports">
+      <div class="hint-line">由 AI 的 generate_report 工具生成</div>
+      <ul id="report-list" class="report-list"></ul>
+      <div id="report-detail" class="detail hidden">
+        <div class="detail-head">
           <b id="report-title"></b>
           <button id="btn-report-close" class="btn small ghost">收起</button>
         </div>
         <pre id="report-content"></pre>
       </div>
-    </div>
-  </section>
+    </section>
+
+  </main>
 
   <!-- 右：AI 助手 -->
-  <section class="pane col-right">
-    <div class="pane-head">
-      <h2>AI 助手</h2>
-      <span class="hint">说一句话 → 看计划 → 确认 → 执行 → 可撤销</span>
+  <aside class="ai-panel">
+    <div class="ai-head">
+      <div>
+        <h2>AI 助手</h2>
+        <span class="hint">说一句话 → 看计划 → 确认 → 执行</span>
+      </div>
+      <span class="ai-badge">受控工具 · 本地执行</span>
     </div>
 
     <div class="tool-strip" id="tool-strip" title="AI 只能调用这些受控工具"></div>
 
-    <div class="ask">
+    <div class="chat">
+      <div class="ai-tip">我可以直接操作课程、作业、资料和日程。试试下面的说法：</div>
+      <div class="prompt-chips">
+        <button class="pchip" data-prompt="从数据结构这门课的资料里查找作业要求，把里面的作业建成我的作业清单">从资料里提取作业</button>
+        <button class="pchip" data-prompt="生成一份本周的学习周报">生成本周学习周报</button>
+        <button class="pchip" data-prompt="新建一个作业：编译原理实验，挂在数据结构课下，然后把它排到本周日晚上七点到九点">建作业并排期</button>
+        <button class="pchip" data-prompt="删掉第一条作业，先给我看计划">删作业（先看计划）</button>
+      </div>
+
+      <!-- 计划卡片 -->
+      <div id="plan-card" class="card hidden">
+        <div class="card-head">
+          <h3>执行计划</h3>
+          <span id="plan-intent" class="tag"></span>
+        </div>
+        <div id="plan-clarify" class="clarify hidden"></div>
+        <ol id="plan-steps" class="steps"></ol>
+        <div class="card-actions">
+          <button id="btn-execute" class="btn primary">执行</button>
+          <button id="btn-discard" class="btn ghost">放弃</button>
+        </div>
+      </div>
+
+      <!-- 执行结果 / 时间线 -->
+      <div id="run-card" class="card hidden">
+        <div class="card-head">
+          <h3>执行结果</h3>
+          <span id="run-status" class="tag"></span>
+        </div>
+        <ol id="run-steps" class="steps timeline"></ol>
+
+        <div id="await-box" class="await hidden">
+          <div class="await-text">
+            <b>这一步需要你确认</b>
+            <span id="await-desc"></span>
+          </div>
+          <div class="card-actions">
+            <button id="btn-confirm" class="btn primary">确认执行</button>
+            <button id="btn-skip" class="btn">跳过这一步</button>
+          </div>
+        </div>
+
+        <div class="card-actions">
+          <button id="btn-undo" class="btn danger hidden">撤销全部</button>
+          <span id="run-summary" class="hint"></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="composer">
       <textarea id="ask-input" rows="3" placeholder="例如：删掉第一条作业，先给我看计划"></textarea>
       <div class="row">
         <button id="btn-plan" class="btn primary">生成计划</button>
         <span id="ask-state" class="hint"></span>
       </div>
     </div>
+  </aside>
 
-    <!-- 计划卡片 -->
-    <div id="plan-card" class="card hidden">
-      <div class="card-head">
-        <h3>执行计划</h3>
-        <span id="plan-intent" class="tag"></span>
-      </div>
-      <div id="plan-clarify" class="clarify hidden"></div>
-      <ol id="plan-steps" class="steps"></ol>
-      <div class="card-actions">
-        <button id="btn-execute" class="btn primary">执行</button>
-        <button id="btn-discard" class="btn ghost">放弃</button>
-      </div>
-    </div>
-
-    <!-- 执行结果 / 时间线 -->
-    <div id="run-card" class="card hidden">
-      <div class="card-head">
-        <h3>执行结果</h3>
-        <span id="run-status" class="tag"></span>
-      </div>
-      <ol id="run-steps" class="steps timeline"></ol>
-
-      <div id="await-box" class="await hidden">
-        <div class="await-text">
-          <b>这一步需要你确认</b>
-          <span id="await-desc"></span>
-        </div>
-        <div class="card-actions">
-          <button id="btn-confirm" class="btn primary">确认执行</button>
-          <button id="btn-skip" class="btn">跳过这一步</button>
-        </div>
-      </div>
-
-      <div class="card-actions">
-        <button id="btn-undo" class="btn danger hidden">撤销全部</button>
-        <span id="run-summary" class="hint"></span>
-      </div>
-    </div>
-  </section>
-
-</main>
+</div>
 
 <div id="toast" class="toast hidden"></div>
 <script src="./app.js"></script>

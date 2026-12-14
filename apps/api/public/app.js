@@ -1,26 +1,29 @@
 // 课栈 CourseStack · 前端（原生 JS，无构建）
-// 依赖接口：/api/courses /api/tasks /api/tools /api/operations
-//          /api/agent/plan /api/runs /api/runs/:id/execute
-//          /api/runs/:id/steps/:stepId/{confirm,skip} /api/runs/:id/undo
+// 接口：/api/courses /api/tasks /api/materials /api/materials/:id /api/materials/:id/chunks
+//       /api/slots /api/reports /api/tools /api/operations /api/ask
+//       /api/agent/plan /api/runs /api/runs/:id/execute
+//       /api/runs/:id/steps/:stepId/{confirm,skip} /api/runs/:id/undo
 
 const $ = (s) => document.querySelector(s);
+const $$ = (s) => Array.from(document.querySelectorAll(s));
 
 const state = {
   courses: [],
   tasks: [],
-  tools: {},          // name -> {readonly, requiresConfirm, describe}
+  tools: {},
   ops: [],
+  materials: [],
+  slots: [],
+  reports: [],
   filter: "all",
   activeCourse: null,
+  view: "overview",
+  matQ: "",
   plan: null,
   runId: null,
   awaiting: null,
-  materials: [],
-  matQ: "",
-  tab: "tasks",
-  slots: [],
-  reports: [],
   currentMaterialId: null,
+  detailTab: "content",
 };
 
 /* ---------------- 基础 ---------------- */
@@ -42,13 +45,31 @@ const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+const pad2 = (n) => String(n).padStart(2, "0");
+
 function fmt(iso) {
-  if (!iso) return "未设置";
+  if (!iso) return "—";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  const p = (n) => String(n).padStart(2, "0");
-  return `${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  return `${d.getMonth() + 1}/${d.getDate()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
+
+function dueLabel(iso) {
+  if (!iso) return "未设置截止";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const now = new Date();
+  const day0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const day1 = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const diff = Math.round((day1 - day0) / 86400000);
+  const hm = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  if (diff < 0) return `已过期 ${d.getMonth() + 1}/${d.getDate()} ${hm}`;
+  if (diff === 0) return `今天 ${hm}`;
+  if (diff === 1) return `明天 ${hm}`;
+  return `${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
+}
+
+const weekday = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 
 function toast(msg, isErr = false) {
   const el = $("#toast");
@@ -64,43 +85,153 @@ const statusText = {
   ABORTED: "已中止", REVERTED: "已撤销", PARTIAL: "部分完成",
 };
 
-/* ---------------- 渲染：课程 ---------------- */
+const courseName = (id) => state.courses.find((c) => c.id === id)?.name ?? "未归类";
+const courseColor = (id) => state.courses.find((c) => c.id === id)?.color ?? "#9AA4B2";
+const pText = (p) => (p === 1 ? "高" : p === 3 ? "低" : "中");
+const extClass = (ext) => "ext-" + String(ext || "").toLowerCase();
 
-function renderCourses() {
-  $("#course-count").textContent = state.courses.length;
+/* ---------------- 导航 ---------------- */
 
-  const all = `<li data-course="" class="${state.activeCourse === null ? "active" : ""}">
-      <span class="cdot" style="background:#9aa4b2"></span>
-      <span class="cname">全部课程</span></li>`;
+const viewTitles = { overview: "总览", tasks: "作业", materials: "资料", slots: "日程", reports: "报告" };
 
-  const items = state.courses.map((c) => `
-    <li data-course="${c.id}" class="${state.activeCourse === c.id ? "active" : ""}">
-      <span class="cdot" style="background:${esc(c.color || "#2F6FEB")}"></span>
-      <span class="cname" title="${esc(c.name)}">${esc(c.name)}</span>
-    </li>`).join("");
+function switchView(view, fromHash = false) {
+  state.view = view;
+  $$(".view").forEach((el) => el.classList.toggle("hidden", el.id !== "view-" + view));
+  $$(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
+  $("#view-title").textContent = viewTitles[view] || view;
+  if (!fromHash) history.replaceState(null, "", "#" + view);
+  if (view === "overview") renderOverview();
+  if (view === "tasks") renderTasks();
+  if (view === "materials") renderMaterials();
+  if (view === "slots") renderSlots();
+  if (view === "reports") renderReports();
+  $(".main").scrollTop = 0;
+}
 
-  const ul = $("#course-list");
-  ul.innerHTML = all + items;
-  ul.querySelectorAll("li").forEach((li) => {
-    li.onclick = () => {
-      state.activeCourse = li.dataset.course || null;
-      renderCourses();
-      renderTasks();
-      if (state.tab === "mats") renderMaterials();
-    };
-  });
+/* ---------------- 渲染：导航计数 ---------------- */
 
-  $("#new-course").innerHTML = state.courses
-    .map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("");
+function renderNavCounts() {
+  $("#nav-tasks-count").textContent = state.tasks.filter((t) => t.status !== "DONE").length;
+  $("#nav-mats-count").textContent = state.materials.length;
+  $("#nav-slots-count").textContent = state.slots.length;
+  $("#nav-reports-count").textContent = state.reports.length;
+}
+
+/* ---------------- 渲染：总览 ---------------- */
+
+function renderKpi() {
+  const todo = state.tasks.filter((t) => t.status !== "DONE").length;
+  const done = state.tasks.length - todo;
+  const kpis = [
+    { label: "待办作业", value: todo, hint: `已完成 ${done} 条`, cls: "blue" },
+    { label: "课程资料", value: state.materials.length, hint: "来自本地解析", cls: "green" },
+    { label: "日程", value: state.slots.length, hint: "已确认的时间块", cls: "warn" },
+    { label: "报告", value: state.reports.length, hint: "AI 生成", cls: "" },
+  ];
+  $("#kpi-row").innerHTML = kpis
+    .map((k) => `<div class="kpi ${k.cls}"><div class="kpi-label">${k.label}</div><div class="kpi-value">${k.value}</div><div class="kpi-hint">${k.hint}</div></div>`)
+    .join("");
+}
+
+function renderOverview() {
+  const now = new Date();
+  $("#today-line").textContent = `TODAY · ${now.getMonth() + 1}月${now.getDate()}日 ${weekday[now.getDay()]}`;
+  const h = now.getHours();
+  $("#greet").textContent = h < 6 ? "夜深了，同学。" : h < 12 ? "同学，上午好。" : h < 18 ? "同学，下午好。" : "同学，晚上好。";
+  $("#tip-mats").textContent = state.materials.length;
+
+  // 即将到期
+  const due = state.tasks
+    .filter((t) => t.status !== "DONE")
+    .sort((a, b) => {
+      const ta = a.dueAt ? new Date(a.dueAt).getTime() : Infinity;
+      const tb = b.dueAt ? new Date(b.dueAt).getTime() : Infinity;
+      return ta - tb;
+    })
+    .slice(0, 5);
+  const dueEl = $("#overview-due");
+  if (!due.length) {
+    dueEl.innerHTML = `<div class="empty">暂时没有待办作业，放松一下。</div>`;
+  } else {
+    dueEl.innerHTML = due.map((t) => {
+      const p = t.priority || 2;
+      const overdue = t.dueAt && new Date(t.dueAt).getTime() < now.getTime();
+      return `<li class="due-item ${overdue ? "overdue" : ""}">
+        <span class="due-dot p${p}"></span>
+        <div class="due-main">
+          <div class="due-title">${esc(t.title)}</div>
+          <div class="due-meta">${esc(courseName(t.courseId))} · ${esc(dueLabel(t.dueAt))}</div>
+        </div>
+        <span class="tag p${p}">${pText(p)}</span>
+      </li>`;
+    }).join("");
+    dueEl.querySelectorAll("li").forEach((li) => { li.onclick = () => switchView("tasks"); });
+  }
+
+  // 日程
+  const slots = state.slots.slice(0, 4);
+  const slotEl = $("#overview-slots");
+  if (!slots.length) {
+    slotEl.innerHTML = `<div class="empty">还没有日程。让 AI 说一句「把作业排到周六下午」。</div>`;
+  } else {
+    slotEl.innerHTML = slots.map((s) => {
+      const d = new Date(s.startAt);
+      const e = new Date(s.endAt);
+      const t = state.tasks.find((x) => x.id === s.taskId);
+      return `<li class="slot-item">
+        <span class="slot-date">${d.getMonth() + 1}/${d.getDate()}</span>
+        <div class="due-main">
+          <div class="slot-title">${esc(s.title || (t ? t.title : "日程"))}</div>
+          <div class="slot-time">${pad2(d.getHours())}:${pad2(d.getMinutes())}–${pad2(e.getHours())}:${pad2(e.getMinutes())}${t ? " · " + esc(t.title) : ""}</div>
+        </div>
+      </li>`;
+    }).join("");
+  }
+
+  // 最近资料
+  const mats = state.materials.slice(0, 4);
+  const matEl = $("#overview-materials");
+  if (!mats.length) {
+    matEl.innerHTML = `<div class="empty">还没有资料</div>`;
+  } else {
+    matEl.innerHTML = mats.map((m) => `
+      <button class="mini-mat" data-id="${m.id}">
+        <span class="mm-ico ${extClass(m.ext)}">${esc((m.ext || "").toUpperCase())}</span>
+        <span class="mm-title">${esc(m.title)}</span>
+        <span class="mm-course">${esc(courseName(m.courseId))}</span>
+      </button>`).join("");
+    matEl.querySelectorAll(".mini-mat").forEach((b) => {
+      b.onclick = async () => { switchView("materials"); await showMaterial(b.dataset.id); };
+    });
+  }
+}
+
+/* ---------------- 渲染：课程筛选 ---------------- */
+
+function renderCourseFilters() {
+  const build = (id) => {
+    const el = $("#" + id);
+    if (!el) return;
+    el.innerHTML =
+      `<button class="cchip ${state.activeCourse ? "" : "active"}" data-course="">全部课程</button>` +
+      state.courses.map((c) => `<button class="cchip ${state.activeCourse === c.id ? "active" : ""}" data-course="${c.id}"><span class="cdot" style="background:${esc(c.color || "#2F6BFF")}"></span>${esc(c.name)}</button>`).join("");
+    el.querySelectorAll(".cchip").forEach((b) => {
+      b.onclick = () => {
+        state.activeCourse = b.dataset.course || null;
+        renderCourseFilters();
+        renderTasks();
+        renderMaterials();
+      };
+    });
+  };
+  build("task-course-chips");
+  build("mat-course-chips");
 }
 
 /* ---------------- 渲染：作业 ---------------- */
 
-const courseName = (id) => state.courses.find((c) => c.id === id)?.name ?? "未归类";
-
 function renderTasks() {
   const ul = $("#task-list");
-
   let rows = state.tasks;
   if (state.activeCourse) rows = rows.filter((t) => t.courseId === state.activeCourse);
   if (state.filter !== "all") rows = rows.filter((t) => t.status === state.filter);
@@ -114,16 +245,18 @@ function renderTasks() {
     const done = t.status === "DONE";
     const p = t.priority || 2;
     return `
-    <li>
-      <div class="ttop">
-        <input type="checkbox" data-id="${t.id}" ${done ? "checked" : ""} />
-        <span class="ttitle ${done ? "done" : ""}">${esc(t.title)}</span>
-        <span class="tag p${p}">${p === 1 ? "高" : p === 3 ? "低" : "中"}</span>
-      </div>
-      <div class="tmeta">
-        <span>${esc(courseName(t.courseId))}</span>
-        <span>截止 ${fmt(t.dueAt)}</span>
-        <span>${t.source === "ai" ? "AI 创建" : "手动"}</span>
+    <li class="task-card">
+      <input type="checkbox" data-id="${t.id}" ${done ? "checked" : ""} />
+      <div style="flex:1;min-width:0">
+        <div class="ttop">
+          <span class="ttitle ${done ? "done" : ""}">${esc(t.title)}</span>
+          <span class="tag p${p}">${pText(p)}</span>
+        </div>
+        <div class="tmeta">
+          <span>${esc(courseName(t.courseId))}</span>
+          <span>${esc(dueLabel(t.dueAt))}</span>
+          <span>${t.source === "ai" ? "AI 创建" : "手动创建"}</span>
+        </div>
       </div>
     </li>`;
   }).join("");
@@ -136,7 +269,7 @@ function renderTasks() {
           body: JSON.stringify({ status: cb.checked ? "DONE" : "TODO" }),
         });
         toast(cb.checked ? "已标记完成" : "已改回待办");
-        await loadTasks();
+        await loadAll();
       } catch (e) {
         toast(e.message, true);
         cb.checked = !cb.checked;
@@ -145,7 +278,7 @@ function renderTasks() {
   });
 }
 
-/* ---------------- 渲染：资料 ------------------ */
+/* ---------------- 渲染：资料 ---------------- */
 
 function renderMaterials() {
   const ul = $("#material-list");
@@ -165,22 +298,26 @@ function renderMaterials() {
   }
 
   ul.innerHTML = rows.map((m) => `
-    <li data-id="${m.id}">
-      <div class="mrow">
-        <span class="mtitle">${esc(m.title)}</span>
-        <span class="tag">${esc((m.ext || "").toUpperCase())}</span>
+    <li class="mat-card ${state.currentMaterialId === m.id ? "selected" : ""}" data-id="${m.id}">
+      <span class="mat-ico ${extClass(m.ext)}">${esc((m.ext || "").toUpperCase())}</span>
+      <div class="mat-main">
+        <div class="mat-title">${esc(m.title)}</div>
+        <div class="mat-meta"><span>${esc(courseName(m.courseId))}</span><span>${m.tag ? esc(m.tag) : "未分类"}</span></div>
+        <p class="mat-preview">${esc(m.preview || "")}</p>
       </div>
-      <div class="mub">
-        <span>${esc(courseName(m.courseId))}</span>
-        <span>${m.tag ? esc(m.tag) : "未分类"}</span>
-        <span>${fmt(m.createdAt)}</span>
-      </div>
-      <span class="sargs">${esc(m.preview || "")}</span>
     </li>`).join("");
 
   ul.querySelectorAll("li").forEach((li) => {
     li.onclick = () => showMaterial(li.dataset.id);
   });
+}
+
+function setDetailTab(tab) {
+  state.detailTab = tab;
+  $("#dtab-content").classList.toggle("active", tab === "content");
+  $("#dtab-chunks").classList.toggle("active", tab === "chunks");
+  $("#mat-content").classList.toggle("hidden", tab !== "content");
+  $("#mat-chunks").classList.toggle("hidden", tab !== "chunks");
 }
 
 async function showMaterial(id) {
@@ -189,27 +326,29 @@ async function showMaterial(id) {
     state.currentMaterialId = m.id;
     $("#material-detail").classList.remove("hidden");
     $("#mat-title").textContent = m.title;
+    $("#mat-meta").textContent = `${courseName(m.courseId)} · ${(m.ext || "").toUpperCase()} · ${m.tag || "未分类"}`;
     $("#mat-content").textContent = m.content || "（无正文）";
-    // 乙的分块结果：定位标签 + 每段原文
+    setDetailTab("content");
+    $("#ask-answer").classList.add("hidden");
+    renderMaterials();
+
     try {
       const chunks = await api(`/api/materials/${id}/chunks`);
-      const box = $("#mat-chunks");
       const list = $("#mat-chunk-list");
       if (chunks && chunks.length) {
-        box.classList.remove("hidden");
         list.innerHTML = chunks
           .map((c) => `<div class="chunk"><span class="clabel">${esc(c.label)}</span><span class="ctext">${esc(c.text)}</span></div>`)
           .join("");
+        $("#dtab-chunks").textContent = `原文分块（${chunks.length} 段）`;
       } else {
-        box.classList.add("hidden");
+        list.innerHTML = `<div class="empty">这份资料没有分块</div>`;
+        $("#dtab-chunks").textContent = "原文分块";
       }
     } catch { /* 没有分块不影响正文查看 */ }
   } catch (e) {
     toast(e.message, true);
   }
 }
-
-/* ---------------- 资料问答 ---------------- */
 
 async function askAboutMaterial() {
   const q = $("#ask-q").value.trim();
@@ -224,7 +363,6 @@ async function askAboutMaterial() {
       body: JSON.stringify({ question: q, materialId: state.currentMaterialId || undefined }),
     });
     let text = data.answer || "";
-    if (data.refused) text = data.answer || "资料里没有找到相关内容。";
     if (data.citations && data.citations.length) {
       text += "\n\n引用：\n" + data.citations.map((c) => `· [${c.label || c.title}] ${c.excerpt}`).join("\n");
     }
@@ -237,7 +375,7 @@ async function askAboutMaterial() {
   }
 }
 
-/* ---------------- 日程 / 报告 ---------------- */
+/* ---------------- 渲染：日程 / 报告 ---------------- */
 
 function renderSlots() {
   const ul = $("#slot-list");
@@ -246,17 +384,20 @@ function renderSlots() {
     return;
   }
   ul.innerHTML = state.slots.map((s) => {
+    const d = new Date(s.startAt);
+    const e = new Date(s.endAt);
     const t = state.tasks.find((x) => x.id === s.taskId);
+    const dateTxt = Number.isNaN(d.getTime())
+      ? esc(s.startAt)
+      : `${d.getMonth() + 1}月${d.getDate()}日 ${weekday[d.getDay()]}`;
+    const timeTxt = Number.isNaN(d.getTime()) ? "" : `${pad2(d.getHours())}:${pad2(d.getMinutes())}–${pad2(e.getHours())}:${pad2(e.getMinutes())}`;
     return `
-    <li>
-      <div class="mrow">
-        <span class="mtitle">${esc(s.title || (t ? t.title : s.taskId))}</span>
-        <span class="tag">日程</span>
+    <li class="slot-card">
+      <div class="slot-card-top">
+        <span class="slot-time-badge">${esc(dateTxt)}${timeTxt ? " " + timeTxt : ""}</span>
+        <span class="report-title">${esc(s.title || (t ? t.title : "日程"))}</span>
       </div>
-      <div class="mub">
-        <span>${esc(fmt(s.startAt))} → ${esc(fmt(s.endAt))}</span>
-        ${t ? `<span>作业：${esc(t.title)}</span>` : ""}
-      </div>
+      <div class="tmeta">${t ? `<span>关联作业：${esc(t.title)}</span>` : "<span>无关联作业</span>"}<span>创建于 ${fmt(s.createdAt)}</span></div>
     </li>`;
   }).join("");
 }
@@ -268,77 +409,43 @@ function renderReports() {
     return;
   }
   ul.innerHTML = state.reports.map((r) => `
-    <li data-id="${r.id}">
-      <div class="mrow">
-        <span class="mtitle">${r.kind === "review" ? "复习清单" : "周报"}（${esc(r.fromAt)} ~ ${esc(r.toAt)}）</span>
-        <span class="tag">${r.kind === "review" ? "REVIEW" : "WEEKLY"}</span>
+    <li class="report-card" data-id="${r.id}">
+      <div class="ttop">
+        <span class="report-title">${r.kind === "review" ? "复习清单" : "学习周报"}</span>
+        <span class="tag blue">区间 ${esc(fmt(r.fromAt))} ~ ${esc(fmt(r.toAt))}</span>
       </div>
-      <div class="mub"><span>${esc(fmt(r.createdAt))}</span></div>
-      <span class="sargs">${esc(String(r.content || "").slice(0, 120))}</span>
+      <div class="tmeta"><span>生成于 ${fmt(r.createdAt)}</span></div>
+      <p class="report-preview">${esc(String(r.content || "").slice(0, 120))}</p>
     </li>`).join("");
   ul.querySelectorAll("li").forEach((li) => {
     li.onclick = () => {
       const r = state.reports.find((x) => x.id === li.dataset.id);
       if (!r) return;
       $("#report-detail").classList.remove("hidden");
-      $("#report-title").textContent = `${r.kind === "review" ? "复习清单" : "周报"}（${r.fromAt} ~ ${r.toAt}）`;
+      $("#report-title").textContent = `${r.kind === "review" ? "复习清单" : "学习周报"}（${fmt(r.fromAt)} ~ ${fmt(r.toAt)}）`;
       $("#report-content").textContent = r.content || "（无内容）";
+      $("#report-detail").scrollIntoView({ behavior: "smooth", block: "nearest" });
     };
   });
 }
 
-function renderToolStrip() {
-  const names = Object.keys(state.tools);
-  const strip = $("#tool-strip");
-  if (!names.length) { strip.innerHTML = ""; return; }
-  strip.innerHTML = names.map((n) => {
-    const t = state.tools[n];
-    const cls = t.requiresConfirm ? "confirm" : t.readonly ? "read" : "write";
-    return `<span class="tchip ${cls}" title="${esc(t.describe || n)}">${esc(n)}</span>`;
-  }).join("");
-}
-
-function switchTab(tab) {
-  state.tab = tab;
-  const panes = {
-    tasks: ["task-list", "task-add", "task-chips"],
-    mats: ["material-pane"],
-    slots: ["slot-pane"],
-    reports: ["report-pane"],
-  };
-  for (const [name, ids] of Object.entries(panes)) {
-    for (const id of ids) $("#" + id).classList.toggle("hidden", name !== tab);
-  }
-  $("#tab-tasks").classList.toggle("active", tab === "tasks");
-  $("#tab-mats").classList.toggle("active", tab === "mats");
-  $("#tab-slots").classList.toggle("active", tab === "slots");
-  $("#tab-reports").classList.toggle("active", tab === "reports");
-  if (tab === "mats") renderMaterials();
-  if (tab === "slots") renderSlots();
-  if (tab === "reports") renderReports();
-}
-
-/* ---------------- 渲染：操作历史 ---------------- */
+/* ---------------- 渲染：操作历史（侧栏） ---------------- */
 
 function renderOps() {
   $("#op-count").textContent = state.ops.length;
   const ul = $("#op-list");
-
   if (!state.ops.length) {
     ul.innerHTML = `<div class="empty">还没有操作记录</div>`;
     return;
   }
-
-  ul.innerHTML = state.ops.map((op) => {
+  ul.innerHTML = state.ops.slice(0, 30).map((op) => {
     const done = !!op.revertedAt;
     return `
     <li>
       <div class="oprow">
-        <span class="optool ${done ? "opdone" : ""}">${esc(op.tool)}</span>
+        <span class="optool ${done ? "opdone" : ""}" title="${esc(op.tool)}">${esc(op.tool)}</span>
         <span class="optime">${fmt(op.createdAt)}</span>
-        ${done
-          ? `<span class="tag">已撤销</span>`
-          : `<button class="btn small danger" data-op="${op.id}">撤销</button>`}
+        ${done ? `<span class="tag">已撤销</span>` : `<button class="btn small danger" data-op="${op.id}">撤销</button>`}
       </div>
     </li>`;
   }).join("");
@@ -358,17 +465,26 @@ function renderOps() {
   });
 }
 
+/* ---------------- 渲染：工具条 ---------------- */
+
+function renderToolStrip() {
+  const names = Object.keys(state.tools);
+  const strip = $("#tool-strip");
+  if (!names.length) { strip.innerHTML = ""; return; }
+  strip.innerHTML = names.map((n) => {
+    const t = state.tools[n];
+    const cls = t.requiresConfirm ? "confirm" : t.readonly ? "read" : "write";
+    return `<span class="tchip ${cls}" title="${esc(t.describe || n)}">${esc(n)}</span>`;
+  }).join("");
+}
+
 /* ---------------- 计划卡片 ---------------- */
 
-function toolMeta(name) {
-  return state.tools[name] || { readonly: false, requiresConfirm: false, describe: name };
-}
+const toolMeta = (name) => state.tools[name] || { readonly: false, requiresConfirm: false, describe: name };
 
 function renderPlan(plan) {
   state.plan = plan;
-  const card = $("#plan-card");
-  card.classList.remove("hidden");
-
+  $("#plan-card").classList.remove("hidden");
   $("#plan-intent").textContent = plan.intent || "";
 
   const clarify = $("#plan-clarify");
@@ -387,13 +503,15 @@ function renderPlan(plan) {
     ].join(" ");
     return `
     <li>
-      <span class="stool">${esc(s.tool)}</span>${flags}
-      <span class="sreason">${esc(s.reason || "")}</span>
-      <span class="sargs">${esc(JSON.stringify(s.args ?? {}))}</span>
+      <span class="step-no">${i + 1}</span>
+      <div class="step-body">
+        <div class="step-top"><span class="stool">${esc(s.tool)}</span>${flags}</div>
+        <div class="sreason">${esc(s.reason || "")}</div>
+        <code class="sargs">${esc(JSON.stringify(s.args ?? {}))}</code>
+      </div>
     </li>`;
   }).join("");
 
-  // 有歧义就不让执行
   $("#btn-execute").disabled = !!(plan.clarify && plan.clarify.length);
   $("#run-card").classList.add("hidden");
 }
@@ -425,15 +543,19 @@ function renderRun(result) {
     const opTag = s.result && s.result.opId ? `<span class="tag good">可撤销</span>` : "";
     return `
     <li>
-      <span class="stool">${esc(s.tool)}</span>
-      <span class="st st-${s.status}">${esc(t)}</span>
-      ${opTag}
-      <span class="sargs">${esc(JSON.stringify(s.result ?? {}))}</span>
-      ${s.error ? `<span class="sargs" style="color:#d64545">${esc(s.error)}</span>` : ""}
+      <span class="step-no">${s.idx}</span>
+      <div class="step-body">
+        <div class="step-top">
+          <span class="stool">${esc(s.tool)}</span>
+          <span class="st st-${s.status}">${esc(t)}</span>
+          ${opTag}
+        </div>
+        <code class="sargs">${esc(JSON.stringify(s.result ?? {}))}</code>
+        ${s.error ? `<div class="serr">${esc(s.error)}</div>` : ""}
+      </div>
     </li>`;
   }).join("");
 
-  // 等待确认
   const box = $("#await-box");
   if (result.awaiting) {
     box.classList.remove("hidden");
@@ -443,7 +565,6 @@ function renderRun(result) {
     box.classList.add("hidden");
   }
 
-  // 撤销按钮：执行过才显示
   const undoBtn = $("#btn-undo");
   const executed = result.steps.some((s) => s.status === "DONE" || s.status === "FAILED");
   undoBtn.classList.toggle("hidden", !executed || result.status === "REVERTED");
@@ -456,44 +577,38 @@ function renderRun(result) {
 
 /* ---------------- 数据加载 ---------------- */
 
-async function loadCourses() {
-  state.courses = await api("/api/courses");
-  renderCourses();
-}
-
-async function loadTasks() {
-  state.tasks = await api("/api/tasks");
-  renderTasks();
-}
-
-async function loadTools() {
-  const list = await api("/api/tools");
-  state.tools = Object.fromEntries(list.map((t) => [t.name, t]));
-  renderToolStrip();
-}
-
-async function loadOps() {
-  state.ops = await api("/api/operations");
-  renderOps();
-}
-
-async function loadMaterials() {
-  state.materials = await api("/api/materials");
-  if (state.tab === "mats") renderMaterials();
-}
-
-async function loadSlots() {
-  state.slots = await api("/api/slots");
-  if (state.tab === "slots") renderSlots();
-}
-
-async function loadReports() {
-  state.reports = await api("/api/reports");
-  if (state.tab === "reports") renderReports();
-}
-
 async function loadAll() {
-  await Promise.all([loadCourses(), loadTasks(), loadTools(), loadOps(), loadMaterials(), loadSlots(), loadReports()]);
+  const [courses, tasks, toolList, ops, materials, slots, reports] = await Promise.all([
+    api("/api/courses"),
+    api("/api/tasks"),
+    api("/api/tools"),
+    api("/api/operations"),
+    api("/api/materials"),
+    api("/api/slots"),
+    api("/api/reports"),
+  ]);
+  state.courses = courses;
+  state.tasks = tasks;
+  state.tools = Object.fromEntries(toolList.map((t) => [t.name, t]));
+  state.ops = ops;
+  state.materials = materials;
+  state.slots = slots;
+  state.reports = reports;
+
+  $("#new-course").innerHTML = state.courses
+    .map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("");
+
+  renderNavCounts();
+  renderKpi();
+  renderOverview();
+  renderCourseFilters();
+  renderTasks();
+  renderMaterials();
+  renderSlots();
+  renderReports();
+  renderOps();
+  renderToolStrip();
+
   const dot = $("#conn");
   dot.className = "dot ok";
   dot.title = "后端正常";
@@ -501,34 +616,34 @@ async function loadAll() {
 
 /* ---------------- 事件 ---------------- */
 
+$$(".nav-item").forEach((b) => { b.onclick = () => switchView(b.dataset.view); });
+$$("[data-goto]").forEach((b) => { b.onclick = () => switchView(b.dataset.goto); });
+
 $("#btn-refresh").onclick = async () => {
   try { await loadAll(); toast("已刷新"); } catch (e) { toast(e.message, true); }
 };
 
-document.querySelectorAll(".chip").forEach((chip) => {
+$$("#task-chips .chip").forEach((chip) => {
   chip.onclick = () => {
-    document.querySelectorAll(".chip").forEach((c) => c.classList.remove("active"));
+    $$("#task-chips .chip").forEach((c) => c.classList.remove("active"));
     chip.classList.add("active");
     state.filter = chip.dataset.filter;
     renderTasks();
   };
 });
 
-$("#tab-tasks").onclick = () => switchTab("tasks");
-$("#tab-mats").onclick = () => switchTab("mats");
-$("#tab-slots").onclick = () => switchTab("slots");
-$("#tab-reports").onclick = () => switchTab("reports");
-
 $("#btn-ask-mat").onclick = askAboutMaterial;
 $("#ask-q").onkeydown = (e) => { if (e.key === "Enter") askAboutMaterial(); };
 $("#btn-ask-close").onclick = () => $("#ask-answer").classList.add("hidden");
 $("#btn-report-close").onclick = () => $("#report-detail").classList.add("hidden");
 
+$("#dtab-content").onclick = () => setDetailTab("content");
+$("#dtab-chunks").onclick = () => setDetailTab("chunks");
+
 $("#btn-mat-search").onclick = () => {
   state.matQ = $("#mat-q").value.trim();
   renderMaterials();
 };
-
 $("#mat-q").onkeydown = (e) => {
   if (e.key === "Enter") {
     state.matQ = $("#mat-q").value.trim();
@@ -536,7 +651,11 @@ $("#mat-q").onkeydown = (e) => {
   }
 };
 
-$("#btn-mat-close").onclick = () => $("#material-detail").classList.add("hidden");
+$("#btn-mat-close").onclick = () => {
+  $("#material-detail").classList.add("hidden");
+  state.currentMaterialId = null;
+  renderMaterials();
+};
 
 $("#btn-add").onclick = async () => {
   const title = $("#new-title").value.trim();
@@ -555,6 +674,19 @@ $("#btn-add").onclick = async () => {
   } catch (e) { toast(e.message, true); }
 };
 
+$("#hero-plan").onclick = () => { $("#ask-input").focus(); };
+$("#hero-report").onclick = () => {
+  $("#ask-input").value = "生成一份本周的学习周报";
+  $("#btn-plan").click();
+};
+
+$$(".pchip").forEach((b) => {
+  b.onclick = () => {
+    $("#ask-input").value = b.dataset.prompt || "";
+    $("#btn-plan").click();
+  };
+});
+
 $("#btn-plan").onclick = async () => {
   const text = $("#ask-input").value.trim();
   if (!text) return toast("先说一句话", true);
@@ -567,7 +699,7 @@ $("#btn-plan").onclick = async () => {
   try {
     const plan = await api("/api/agent/plan", { method: "POST", body: JSON.stringify({ text }) });
     renderPlan(plan);
-    hint.textContent = `共 ${plan.steps.length} 步`;
+    hint.textContent = plan.clarify && plan.clarify.length ? "需要补充信息" : `共 ${plan.steps.length} 步`;
   } catch (e) {
     hint.textContent = "";
     toast(e.message, true);
@@ -660,9 +792,16 @@ $("#btn-discard").onclick = () => { clearPlan(); toast("已放弃计划"); };
 
 /* ---------------- 启动 ---------------- */
 
+window.addEventListener("hashchange", () => {
+  const v = location.hash.slice(1);
+  if (viewTitles[v]) switchView(v, true);
+});
+
 (async function boot() {
   try {
     await loadAll();
+    const initial = location.hash.slice(1);
+    switchView(viewTitles[initial] ? initial : "overview", true);
   } catch (e) {
     const dot = $("#conn");
     dot.className = "dot bad";
