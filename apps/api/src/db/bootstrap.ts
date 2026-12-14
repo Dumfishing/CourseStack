@@ -1,5 +1,5 @@
 import { client, db } from "./client";
-import { courses, tasks } from "./schema";
+import { courses, materials, tasks } from "./schema";
 
 // 建表语句：全部 IF NOT EXISTS，可重复执行
 const DDL = [
@@ -51,6 +51,34 @@ const DDL = [
     started_at  TEXT,
     finished_at TEXT
   )`,
+  `CREATE TABLE IF NOT EXISTS materials (
+    id         TEXT PRIMARY KEY,
+    course_id  TEXT NOT NULL,
+    title      TEXT NOT NULL,
+    folder_id  TEXT,
+    tag        TEXT,
+    ext        TEXT,
+    size       INTEGER,
+    content    TEXT,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS schedule_slots (
+    id         TEXT PRIMARY KEY,
+    task_id    TEXT NOT NULL,
+    title      TEXT,
+    start_at   TEXT NOT NULL,
+    end_at     TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS reports (
+    id         TEXT PRIMARY KEY,
+    kind       TEXT NOT NULL,
+    from_at    TEXT NOT NULL,
+    to_at      TEXT NOT NULL,
+    course_ids TEXT,
+    content    TEXT,
+    created_at TEXT NOT NULL
+  )`,
 ];
 
 /** 启动时确保表结构存在（幂等） */
@@ -72,6 +100,34 @@ export async function seedIfEmpty() {
   await db.insert(courses).values([
     { id: c1, name: "数据结构", color: "#2F6FEB", createdAt: now },
     { id: c2, name: "计算机网络", color: "#E07B39", createdAt: now },
+  ]);
+
+  // ★ 资料种子：没有它 search_materials 永远是空结果
+  const mk = (courseId: string, title: string, ext: string, tag: string, content: string) => ({
+    id: crypto.randomUUID(),
+    courseId,
+    title,
+    folderId: "f-inbox",
+    tag,
+    ext,
+    size: content.length,
+    content,
+    createdAt: now,
+  });
+
+  await db.insert(materials).values([
+    mk(c1, "第3章 树与二叉树.pdf", "pdf", "课件",
+      "本周作业：实现二叉树的前中后序遍历。截止时间周五 23:59。"),
+    mk(c1, "第三周 课件-线性表.pptx", "pptx", "课件",
+      "课堂练习：实现顺序表的插入与删除。"),
+    mk(c1, "数据结构 作业要求.docx", "docx", "作业",
+      "作业：实现二叉树遍历，提交实验报告，周五截止。"),
+    mk(c1, "数据结构 复习提纲.pdf", "pdf", "复习",
+      "树、图、排序三部分的要点汇总。"),
+    mk(c2, "实验二 抓包分析.docx", "docx", "作业",
+      "实验报告要求：截图不少于 5 张，下周一上课时提交。"),
+    mk(c2, "计算机网络 复习提纲.pdf", "pdf", "复习",
+      "覆盖第一到第六章，重点在传输层。"),
   ]);
 
   await db.insert(tasks).values([

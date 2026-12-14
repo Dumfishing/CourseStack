@@ -1,0 +1,11 @@
+id,instruction,expect_intent,expect_first_tool,note
+01,把这学期下载的课件按课程分类,archive,search_materials,标准表述
+02,课件太乱了给我按科目整一下,archive,search_materials,口语
+03,ddl要到了排一下优先级,schedule,search_materials,TODO 缩写/黑话
+04,考试安排排一下,schedule,search_materials,TODO 省略主语
+05,下周有什么考试,report,search_materials,TODO 反问型
+06,生成一份本周的学习报告,report,search_materials,TODO 标准表述
+07,把资料弄一下,unknown,,歧义 → 应出澄清
+08,那个排一下,unknown,,指代不明 → 应出澄清
+09,把 homework 的课件按课归一下,archive,search_materials,TODO 中英混
+10,周五前交课程设计，顺便把复习计划排到周末,schedule,search_materials,TODO 复合要求

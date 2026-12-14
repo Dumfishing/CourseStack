@@ -19,6 +19,37 @@ export const tasks = sqliteTable("tasks", {
   createdAt: text("created_at").notNull(),
 });
 
+export const materials = sqliteTable("materials", {
+  id: text("id").primaryKey(),
+  courseId: text("course_id").notNull(),
+  title: text("title").notNull(),
+  folderId: text("folder_id"),
+  tag: text("tag"),
+  ext: text("ext"),
+  size: integer("size"),
+  content: text("content"),
+  createdAt: text("created_at").notNull(),
+});
+
+export const scheduleSlots = sqliteTable("schedule_slots", {
+  id: text("id").primaryKey(),
+  taskId: text("task_id").notNull(),
+  title: text("title"),
+  startAt: text("start_at").notNull(),
+  endAt: text("end_at").notNull(),
+  createdAt: text("created_at").notNull(),
+});
+
+export const reports = sqliteTable("reports", {
+  id: text("id").primaryKey(),
+  kind: text("kind").notNull(),
+  fromAt: text("from_at").notNull(),
+  toAt: text("to_at").notNull(),
+  courseIds: text("course_ids"),
+  content: text("content"),
+  createdAt: text("created_at").notNull(),
+});
+
 export const operations = sqliteTable("operations", {
   id: text("id").primaryKey(),
   tool: text("tool").notNull(),

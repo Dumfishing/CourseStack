@@ -22,6 +22,33 @@ export interface Task {
   createdAt: string;
 }
 
+export interface Material {
+  id: string;
+  courseId: string;
+  title: string;
+  folderId: string | null;
+  size: number | null;
+  createdAt: string;
+}
+
+export interface ScheduleSlot {
+  id: string;
+  taskId: string;
+  title: string | null;
+  startAt: string;
+  endAt: string;
+  createdAt: string;
+}
+
+export interface Report {
+  id: string;
+  kind: string;
+  fromAt: string;
+  toAt: string;
+  content: string;
+  createdAt: string;
+}
+
 export const CreateTaskInput = z.object({
   courseId: z.string().min(1),
   title: z.string().min(1).max(80),
@@ -35,46 +62,106 @@ export const PatchTaskInput = z.object({
   priority: z.number().int().min(1).max(3).optional(),
 });
 
+/**
+ * 工具清单（唯一真源）。
+ * 与《题一-实现细则》§1.2 对齐，共 8 个。
+ * 注意：agent.ts 的工具列表、prompt 里的工具清单都从这里生成，改这里就够了。
+ */
 export const ToolName = z.enum([
   "list_courses",
-  "list_tasks",
+  "search_materials",
+  "read_material_text",
+  "extract_todos",
   "create_task",
-  "set_task_status",
-  "delete_task",
+  "move_material",
+  "create_schedule_slot",
+  "generate_report",
 ]);
 export type ToolName = z.infer<typeof ToolName>;
 
 export interface ToolDef {
-  readonly: boolean;          
-  requiresConfirm: boolean;   
+  readonly: boolean;
+  requiresConfirm: boolean;
   args: z.ZodTypeAny;
   describe: (a: any) => string;
 }
 
 export const ToolDefs: Record<ToolName, ToolDef> = {
   list_courses: {
-    readonly: true, requiresConfirm: false,
+    readonly: true,
+    requiresConfirm: false,
     args: z.object({}),
     describe: () => "读取课程列表",
   },
-  list_tasks: {
-    readonly: true, requiresConfirm: false,
-    args: z.object({}),
-    describe: () => "读取作业清单",
+
+  search_materials: {
+    readonly: true,
+    requiresConfirm: false,
+    args: z.object({
+      q: z.string().optional(),
+      courseId: z.string().optional(),
+      tag: z.string().optional(),
+      ext: z.string().optional(),
+    }),
+    describe: (a: any) => `搜索资料${a?.q ? `「${a.q}」` : ""}`,
   },
+
+  read_material_text: {
+    readonly: true,
+    requiresConfirm: false,
+    args: z.object({
+      materialId: z.string(),
+      maxChars: z.number().int().max(8000).default(4000),
+    }),
+    describe: () => "读取资料正文",
+  },
+
+  extract_todos: {
+    readonly: true,
+    requiresConfirm: false,
+    args: z.object({ materialIds: z.array(z.string()).min(1).max(10) }),
+    describe: (a: any) => `从 ${a?.materialIds?.length ?? 0} 份资料中抽取作业`,
+  },
+
   create_task: {
-    readonly: false, requiresConfirm: false,
+    readonly: false,
+    requiresConfirm: false,
     args: CreateTaskInput,
-    describe: (a: any) => `新建作业「${a.title ?? ""}」`,
+    describe: (a: any) => `新建作业「${a?.title ?? ""}」`,
   },
-  set_task_status: {
-    readonly: false, requiresConfirm: false,
-    args: z.object({ id: z.string(), status: TaskStatus }),
-    describe: (a: any) => `把作业状态改为 ${a.status}`,
+
+  move_material: {
+    readonly: false,
+    requiresConfirm: true,
+    args: z.object({
+      materialId: z.string(),
+      folderId: z.string().optional(),
+      courseId: z.string().optional(),
+    }),
+    describe: (a: any) => `移动资料到 ${a?.folderId ?? a?.courseId ?? "指定位置"}`,
   },
-  delete_task: {
-    readonly: false, requiresConfirm: true,
-    args: z.object({ id: z.string() }),
-    describe: () => "删除一条作业（需确认）",
+
+  create_schedule_slot: {
+    readonly: false,
+    requiresConfirm: true,
+    args: z.object({
+      taskId: z.string(),
+      startAt: z.string(),
+      endAt: z.string(),
+      title: z.string().optional(),
+    }),
+    describe: (a: any) => `为作业安排 ${String(a?.startAt ?? "").slice(5, 16).replace("T", " ")}`,
+  },
+
+  generate_report: {
+    readonly: false,
+    requiresConfirm: false,
+    args: z.object({
+      kind: z.enum(["weekly", "review"]),
+      from: z.string(),
+      to: z.string(),
+      courseIds: z.array(z.string()).default([]),
+    }),
+    describe: (a: any) => `生成${a?.kind === "review" ? "复习清单" : "周报"}`,
   },
 };

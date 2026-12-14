@@ -84,20 +84,34 @@ export async function askAgent(text: string) {
 
 /* ===================== 模式二：多步计划（只出计划，不执行） ===================== */
 
-const PlanSchema = z.object({
-  intent: z.enum(["archive", "schedule", "report", "ask", "unknown"]),
-  clarify: z.array(z.string()).max(3).optional(),
-  steps: z
-    .array(
-      z.object({
-        tool: z.string(),
-        args: z.record(z.string(), z.unknown()),
-        reason: z.string().max(80),
-      }),
-    )
-    .min(1)
-    .max(12),
-});
+const PlanSchema = z
+  .object({
+    intent: z.enum(["archive", "schedule", "report", "ask", "unknown"]),
+    clarify: z.array(z.string()).max(5).default([]),
+    steps: z
+      .array(
+        z.object({
+          tool: z.string(),
+          args: z.record(z.string(), z.unknown()),
+          reason: z.string().max(80),
+        }),
+      )
+      .max(12)
+      .default([]),
+  })
+  // 三条互斥规则：挡住「自相矛盾」的计划（字段都合法，组合起来是废数据）
+  .refine((p) => p.clarify.length === 0 || p.intent === "unknown", {
+    message: "clarify 非空时 intent 必须是 unknown",
+    path: ["intent"],
+  })
+  .refine((p) => p.intent !== "unknown" || p.steps.length === 0, {
+    message: "intent 为 unknown 时 steps 必须为空",
+    path: ["steps"],
+  })
+  .refine((p) => p.intent === "unknown" || p.steps.length > 0, {
+    message: "intent 不是 unknown 时 steps 不能为空",
+    path: ["steps"],
+  });
 
 export type PlanResult = z.infer<typeof PlanSchema> & { usage: unknown };
 
@@ -113,16 +127,27 @@ export async function makePlan(text: string): Promise<PlanResult> {
       {
         role: "system",
         content:
-          "你是「有谱」的任务规划器。把用户的一句话拆成可执行的步骤，只输出 JSON，不要解释。\n" +
+          "你是「有谱」的任务规划器。把用户的一句话拆成可执行的步骤，只输出 JSON，不要任何解释文字。\n" +
+          `今天是 ${new Date().toISOString()}。相对时间（这周五、明天、下周一）先换算成 ISO 格式再填，例如 2026-12-12T23:59:00+08:00。\n` +
+          `可用课程：${courseLine || "（暂无）"}\n` +
+          "\n" +
           '输出格式：{"intent":"schedule","clarify":[],"steps":[{"tool":"工具名","args":{},"reason":"这一步为什么"}]}\n' +
+          "\n" +
           "规则：\n" +
-          "1. 只能使用下面列出的工具，不能发明工具名。\n" +
-          "2. 每个 step 的 args 必须符合该工具的参数要求，不要多写字段。\n" +
-          "3. 步骤数 3 到 8 步；需要先查再改时，先放查询步骤。\n" +
-          "4. 信息不足（缺课程、缺时间）时，intent 填 unknown，steps 里放最少步骤，并在 clarify 里列出要问的问题。\n" +
-          `5. 今天日期：${new Date().toISOString()}。相对时间请换算成 ISO 格式（例如 2026-12-04T23:59:00）。\n` +
-          `6. 可用课程：${courseLine || "（暂无）"}。\n` +
-          `7. 可用工具：${tools.map((t) => t.function.name).join("、")}`,
+          "1. 一步只做一件事，不要重复；总步数不超过 8 步。\n" +
+          "2. tool 必须是下面列出的工具之一，名字要精确，不许自创。\n" +
+          "3. 每个 step 的 args 必须符合该工具的参数要求，不要多写字段。\n" +
+          "4. 先定 intent：archive（整理归类）/ schedule（排期）/ report（生成或查询汇总）/ unknown。只要能归入前三类，就不许填 unknown。\n" +
+          "5. 只有「要做什么动作」都不明确时才填 unknown（例如「把资料弄一下」）；此时 steps 必须是空数组 []，clarify 里列 1-3 个要问的问题。\n" +
+          "6. 缺「哪门课 / 哪份资料」这类参数时，不要问用户，先安排一步 search_materials 查询，再继续。\n" +
+          "7. 涉及具体资料的任务，第一步必须是 search_materials（用户只问课程列表时除外）。\n" +
+          "8. intent 为 schedule 时，steps 中必须至少包含 1 个 create_task。\n" +
+          "9. report 类任务必须先 search_materials，再 generate_report。\n" +
+          "10. 不得编造 id。课程 id 只能用上面「可用课程」里给出的；资料 id、任务 id 你在规划时不知道，\n" +
+          '    要写成 "$stepN" 引用第 N 步的结果（从 0 开始），并在它之前安排产出该 id 的步骤。\n' +
+          '    例：第 0 步 search_materials，第 1 步 extract_todos 的 materialIds 写 ["$step0"]。\n' +
+          '    绝对不要写中文占位符（如「待确认」），那会让执行直接失败。\n' +
+          `11. 可用工具：${tools.map((t) => t.function.name).join("、")}`,
       },
       { role: "user", content: text },
     ],

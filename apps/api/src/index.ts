@@ -183,6 +183,73 @@ type ExecResult = {
   steps: ExecStep[];
 };
 
+/* ===================== $stepN 占位符解析 =====================
+ *
+ * 为什么需要：模型规划时看不到数据库，不知道「数据结构」在库里是哪个 id。
+ * 所以计划里写 "$step0"，执行时用第 0 步的结果替换成真实 id。
+ *
+ * 约束：只能引用「自己之前」且「已有结果」的步骤；解析不到就原样保留，
+ *      让工具报 NOT_FOUND——保留可辨识的痕迹，比静默降级好排查。
+ */
+
+/** 从某步结果里取一组 id（给 materialIds 这类数组字段） */
+function idsOf(data: any): string[] {
+  if (!data) return [];
+  if (Array.isArray(data)) return data.flatMap(idsOf);
+  if (Array.isArray(data.items)) return data.items.map((x: any) => x?.id).filter(Boolean);
+  if (Array.isArray(data.todos)) return data.todos.map((x: any) => x?.materialId).filter(Boolean);
+  return [];
+}
+
+/** 从某步结果里取一个 id；key 用来处理 courseId 这种「要的是课程」的字段 */
+function oneId(data: any, key?: string): string | undefined {
+  if (!data) return undefined;
+  if (Array.isArray(data)) return oneId(data[0], key);
+  if (key === "courseId") {
+    // 课程列表：items[].id；搜索结果：items[].courseId（这批资料属于哪门课）
+    if (Array.isArray(data.items) && data.items[0]?.courseId) return String(data.items[0].courseId);
+    if (data.courseId) return String(data.courseId);
+  }
+  if (Array.isArray(data.items) && data.items[0]?.id) return String(data.items[0].id);
+  for (const k of ["id", "taskId", "slotId", "reportId", "materialId"]) {
+    if (data[k]) return String(data[k]);
+  }
+  return undefined;
+}
+
+/** 把一步 args 里的 "$stepN" 换成真实值 */
+function resolveStepArgs(raw: any, results: Map<number, unknown>, selfIdx: number): any {
+  const refOf = (token: string): any => {
+    const n = Number(token.slice(5)); // "$step".length === 5
+    if (!Number.isInteger(n) || n >= selfIdx) return undefined; // 不许引用自己或未来
+    return results.get(n);
+  };
+
+  const out: any = {};
+  for (const [key, value] of Object.entries(raw ?? {})) {
+    // 数组字段（materialIds）：整体替换成 id 数组
+    if (Array.isArray(value)) {
+      const first = value[0];
+      if (value.length === 1 && typeof first === "string" && first.startsWith("$step")) {
+        const data = refOf(first);
+        const ids = data === undefined ? [] : idsOf(data);
+        out[key] = ids.length > 0 ? ids : value;
+      } else {
+        out[key] = value;
+      }
+      continue;
+    }
+    // 字符串字段（courseId / taskId / materialId）
+    if (typeof value === "string" && value.startsWith("$step")) {
+      const data = refOf(value);
+      out[key] = oneId(data, key) ?? value;
+      continue;
+    }
+    out[key] = value;
+  }
+  return out;
+}
+
 async function executeRun(runId: string): Promise<ExecResult | null> {
   const [run] = await db.select().from(runs).where(eq(runs.id, runId));
   if (!run) return null;
@@ -193,8 +260,13 @@ async function executeRun(runId: string): Promise<ExecResult | null> {
   let doneCount = 0;
   let failMsg: string | null = null;
   let awaiting: ExecResult["awaiting"] = null;
+  // 按「步骤在计划里的位置」缓存结果（从 0 开始），$stepN 的 N 就是它。
+  // 注意不能用数据库的 idx：那边是从 1 开始的。
+  const results = new Map<number, unknown>();
+  let pos = 0;
 
   for (const st of rows) {
+    const selfPos = pos++; // 这一步在计划里的位置（0 起），$stepN 的 N 就是它
     const runnable = st.status === "PENDING" || st.status === "CONFIRMED";
     if (!runnable) continue;
 
@@ -207,7 +279,7 @@ async function executeRun(runId: string): Promise<ExecResult | null> {
         stepId: st.id,
         idx: st.idx,
         tool: st.tool,
-        args: JSON.parse(st.args),
+        args: resolveStepArgs(JSON.parse(st.args), results, selfPos),
         reason: st.reason ?? "",
       };
       break;
@@ -219,7 +291,9 @@ async function executeRun(runId: string): Promise<ExecResult | null> {
       .where(eq(steps.id, st.id));
 
     try {
-      const out = await runTool(st.tool as ToolName, JSON.parse(st.args));
+      const realArgs = resolveStepArgs(JSON.parse(st.args), results, selfPos);
+      const out = await runTool(st.tool as ToolName, realArgs);
+      results.set(selfPos, out.data); // 供后面的步骤用 "$stepN" 引用
       await db
         .update(steps)
         .set({

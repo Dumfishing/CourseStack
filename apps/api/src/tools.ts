@@ -1,7 +1,7 @@
 import { desc, eq } from "drizzle-orm";
 import { ToolDefs, type ToolName } from "@xueqi/shared";
 import { db } from "./db/client";
-import { courses, operations, tasks } from "./db/schema";
+import { courses, materials, reports, operations, scheduleSlots, tasks } from "./db/schema";
 
 export class ToolError extends Error {
   constructor(public code: string, message: string, public hint = "") {
@@ -9,27 +9,96 @@ export class ToolError extends Error {
   }
 }
 
-async function snapshot(tool: ToolName, args: any): Promise<any | null> {
-  if (tool === "set_task_status" || tool === "delete_task") {
-    const [row] = await db.select().from(tasks).where(eq(tasks.id, args.id));
-    if (!row) throw new ToolError("NOT_FOUND", "作业不存在", args.id);
-    return row;                                   // ★ 改之前的完整那一行
-  }
-  return null;                                    // 读操作、新建操作没有旧值
+/* ===================== 公共小工具 ===================== */
+
+async function getMaterial(id: string) {
+  const [m] = await db.select().from(materials).where(eq(materials.id, id));
+  if (!m) throw new ToolError("NOT_FOUND", `资料 ${id} 不存在`);
+  return m;
 }
+
+async function assertCourse(courseId: string) {
+  const [c] = await db.select().from(courses).where(eq(courses.id, courseId));
+  if (!c) throw new ToolError("NOT_FOUND", `课程 ${courseId} 不存在`, courseId);
+  return c;
+}
+
+async function assertTask(taskId: string) {
+  const [t] = await db.select().from(tasks).where(eq(tasks.id, taskId));
+  if (!t) throw new ToolError("NOT_FOUND", `作业 ${taskId} 不存在`, taskId);
+  return t;
+}
+
+/** 执行前拍快照：只存「回滚需要的全部字段」 */
+async function snapshot(tool: ToolName, args: any): Promise<any | null> {
+  switch (tool) {
+    case "move_material": {
+      const m = await getMaterial(args.materialId);
+      // 三个字段都要存，少一个就回不去
+      return { id: m.id, courseId: m.courseId, folderId: m.folderId };
+    }
+    default:
+      return null; // 新建类操作只需要 after 里的 id，不需要旧值
+  }
+}
+
+/* ===================== 8 个工具的实现 ===================== */
 
 const impls: Record<ToolName, (args: any) => Promise<any>> = {
   list_courses: async () => ({ items: await db.select().from(courses) }),
 
-  list_tasks: async () => ({
-    items: await db.select().from(tasks).orderBy(desc(tasks.createdAt)),
-  }),
+  search_materials: async (a) => {
+    const q = String(a.q ?? "").trim();
+    const tokens = q.split(/\s+/).filter(Boolean);
+    const ext = String(a.ext ?? "").toLowerCase().replace(/^\./, "");
+
+    const rows = await db.select().from(materials);
+    const cs = await db.select().from(courses);
+    const nameOf = (id: string) => cs.find((c) => c.id === id)?.name ?? "";
+
+    const items = rows.filter((m) => {
+      if (a.courseId && m.courseId !== a.courseId) return false;
+      if (ext && String(m.ext ?? "").toLowerCase() !== ext) return false;
+      if (tokens.length === 0) return true;
+      // 任一词命中标题 / 正文 / 课程名
+      return tokens.some(
+        (t) =>
+          m.title.includes(t) ||
+          String(m.content ?? "").includes(t) ||
+          nameOf(m.courseId).includes(t),
+      );
+    });
+
+    return { count: items.length, items };
+  },
+
+  read_material_text: async (a) => {
+    const m = await getMaterial(a.materialId);
+    const maxChars = Number(a.maxChars ?? 4000);
+    return { id: m.id, title: m.title, text: String(m.content ?? "").slice(0, maxChars) };
+  },
+
+  extract_todos: async (a) => {
+    const ids: string[] = a.materialIds ?? [];
+    const todos = [];
+    for (const id of ids) {
+      const m = await getMaterial(id); // 不存在就抛 NOT_FOUND
+      todos.push({
+        materialId: m.id,
+        title: m.title,
+        excerpt: String(m.content ?? "").slice(0, 120),
+      });
+    }
+    return { count: todos.length, todos };
+  },
 
   create_task: async (a) => {
+    await assertCourse(a.courseId); // ★ 课程必须真实存在，否则脏值会入库
     const id = crypto.randomUUID();
     await db.insert(tasks).values({
       id,
       courseId: a.courseId,
+      materialId: a.materialId ?? null,
       title: a.title,
       dueAt: a.dueAt ?? null,
       priority: a.priority ?? 2,
@@ -40,27 +109,87 @@ const impls: Record<ToolName, (args: any) => Promise<any>> = {
     return { taskId: id };
   },
 
-  set_task_status: async (a) => {
-    await db.update(tasks).set({ status: a.status }).where(eq(tasks.id, a.id));
-    return { taskId: a.id, status: a.status };
+  move_material: async (a) => {
+    await getMaterial(a.materialId);
+    if (a.courseId) await assertCourse(a.courseId); // ★ 目标课程必须存在
+    const patch: { courseId?: string; folderId?: string } = {};
+    if (a.courseId) patch.courseId = a.courseId;
+    if (a.folderId) patch.folderId = a.folderId;
+    if (Object.keys(patch).length === 0) {
+      throw new ToolError("INVALID_PARAM", "folderId 和 courseId 至少给一个", "");
+    }
+    await db.update(materials).set(patch).where(eq(materials.id, a.materialId));
+    const m = await getMaterial(a.materialId);
+    return { materialId: m.id, courseId: m.courseId, folderId: m.folderId };
   },
 
-  delete_task: async (a) => {
-    await db.delete(tasks).where(eq(tasks.id, a.id));
-    return { taskId: a.id };
+  create_schedule_slot: async (a) => {
+    await assertTask(a.taskId);
+    if (a.endAt <= a.startAt) {
+      throw new ToolError("INVALID_PARAM", "endAt 必须晚于 startAt", "");
+    }
+    const id = crypto.randomUUID();
+    await db.insert(scheduleSlots).values({
+      id,
+      taskId: a.taskId,
+      title: a.title ?? null,
+      startAt: a.startAt,
+      endAt: a.endAt,
+      createdAt: new Date().toISOString(),
+    });
+    return { slotId: id };
+  },
+
+  generate_report: async (a) => {
+    const rows = await db.select().from(tasks).orderBy(desc(tasks.createdAt));
+    const scoped = a.courseIds?.length
+      ? rows.filter((t) => a.courseIds.includes(t.courseId))
+      : rows;
+    const pending = scoped.filter((t) => t.status !== "DONE");
+
+    const lines = [
+      `# ${a.kind === "review" ? "复习清单" : "周报"}`,
+      `区间：${a.from} ~ ${a.to}`,
+      `共 ${scoped.length} 条作业，未完成 ${pending.length} 条`,
+      "",
+      ...pending.map(
+        (t) => `- [${t.priority === 1 ? "高" : t.priority === 2 ? "中" : "低"}] ${t.title}${t.dueAt ? `（截止 ${t.dueAt}）` : ""}`,
+      ),
+    ];
+
+    const id = crypto.randomUUID();
+    await db.insert(reports).values({
+      id,
+      kind: a.kind,
+      fromAt: a.from,
+      toAt: a.to,
+      courseIds: JSON.stringify(a.courseIds ?? []),
+      content: lines.join("\n"),
+      createdAt: new Date().toISOString(),
+    });
+    return { reportId: id, summary: `${pending.length} 条未完成` };
   },
 };
+
+/* ===================== 可撤销标记 ===================== */
 
 const REVERTIBLE: Record<ToolName, boolean> = {
   list_courses: false,
-  list_tasks: false,
-  create_task: true,      
-  set_task_status: true,  
-  delete_task: true,      
+  search_materials: false,
+  read_material_text: false,
+  extract_todos: false,
+  create_task: true,
+  move_material: true,
+  create_schedule_slot: true,
+  generate_report: true,
 };
+
+/* ===================== 统一入口 ===================== */
 
 export async function runTool(name: ToolName, rawArgs: unknown) {
   const def = ToolDefs[name];
+  if (!def) throw new ToolError("INVALID_PARAM", `未知工具 ${name}`, "");
+
   const parsed = def.args.safeParse(rawArgs ?? {});
   if (!parsed.success) {
     throw new ToolError(
@@ -91,6 +220,8 @@ export async function runTool(name: ToolName, rawArgs: unknown) {
   return { ok: true, data: { ...result, opId } };
 }
 
+/* ===================== 撤销 ===================== */
+
 export async function revert(opId: string) {
   const [op] = await db.select().from(operations).where(eq(operations.id, opId));
   if (!op) throw new ToolError("NOT_FOUND", "操作记录不存在", opId);
@@ -104,17 +235,25 @@ export async function revert(opId: string) {
     case "create_task":
       await db.delete(tasks).where(eq(tasks.id, after.taskId));
       break;
-    case "set_task_status":
-      await db.update(tasks).set({ status: before.status }).where(eq(tasks.id, before.id));
+    case "move_material":
+      // 把课程和文件夹都还原（before 里存了全部字段）
+      await db
+        .update(materials)
+        .set({ courseId: before.courseId, folderId: before.folderId })
+        .where(eq(materials.id, before.id));
       break;
-    case "delete_task":
-      await db.insert(tasks).values(before);
+    case "create_schedule_slot":
+      await db.delete(scheduleSlots).where(eq(scheduleSlots.id, after.slotId));
+      break;
+    case "generate_report":
+      await db.delete(reports).where(eq(reports.id, after.reportId));
       break;
     default:
       throw new ToolError("CONFLICT", "该工具不支持撤销", op.tool);
   }
 
-  await db.update(operations)
+  await db
+    .update(operations)
     .set({ revertedAt: new Date().toISOString() })
     .where(eq(operations.id, opId));
 
