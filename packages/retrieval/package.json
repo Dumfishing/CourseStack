@@ -1,0 +1,26 @@
+{
+  "name": "@xueqi/retrieval",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "check": "tsc --noEmit",
+    "pdf": "tsx src/parse/cli.ts",
+    "scan": "tsx src/pipeline/cli.ts",
+    "index": "tsx src/search/cli.ts",
+    "server": "tsx src/server/http.ts",
+    "ask": "tsx src/qa/cli.ts",
+    "eval": "tsx src/eval/run.ts",
+    "parse": "tsx src/parse/cli-all.ts",
+    "bench": "tsx src/eval/bench.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "tsx": "^4.23.15"
+  },
+  "dependencies": {
+    "mammoth": "^1.13.0",
+    "pdfjs-dist": "5.7.284"
+  }
+}
