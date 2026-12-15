@@ -28,7 +28,7 @@ pnpm -F @xueqi/desktop dev
 # 命令行扫描目录并建索引（乙的独立包，开发态）
 pnpm -F @xueqi/retrieval scan "C:\path\to\materials" --reset
 
-# 把解析结果导入主库（让 11 个工具操作真实资料）
+# 把解析结果导入主库（让 12 个工具操作真实资料）
 pnpm -F @xueqi/api db:import
 
 # 检索服务（问答，需要 packages/retrieval/.env 配 LLM key）
@@ -76,6 +76,6 @@ docs/                技术设计文档、评测报告、概要介绍、PPT 大�
 - **计划先行**：自然语言 → 结构化计划（不执行）→ 用户确认 → 执行
 - **确认闸门**：`requiresConfirm` 工具服务端挂起，等人工确认或跳过
 - **快照撤销**：写操作前存 before 快照，逆序回滚，可撤销单步与整体
-- **受控工具集**：11 个带 zod 参数校验的工具，AI 不能直接访问数据库
+- **受控工具集**：12 个带 zod 参数校验的工具，AI 不能直接访问数据库
 
 详见 `docs/技术设计文档.md`。

@@ -76,6 +76,7 @@ export const ToolName = z.enum([
   "create_task",
   "delete_task",
   "set_task_status",
+  "update_task",
   "move_material",
   "create_schedule_slot",
   "generate_report",
@@ -157,6 +158,30 @@ export const ToolDefs: Record<ToolName, ToolDef> = {
     requiresConfirm: false,
     args: z.object({ taskId: z.string().min(1), status: TaskStatus }),
     describe: (a: any) => `把作业状态改为 ${a?.status ?? ""}`,
+  },
+
+  update_task: {
+    readonly: false,
+    requiresConfirm: false,
+    args: z
+      .object({
+        taskId: z.string().min(1),
+        dueAt: z.string().optional(),
+        title: z.string().min(1).max(80).optional(),
+        priority: z.number().int().min(1).max(3).optional(),
+      })
+      .refine(
+        (a) => a.dueAt !== undefined || a.title !== undefined || a.priority !== undefined,
+        { message: "dueAt / title / priority 至少要给一个" },
+      ),
+    describe: (a: any) =>
+      a?.dueAt
+        ? `改作业：截止 ${a.dueAt}`
+        : a?.title
+          ? `改作业：标题「${a.title}」`
+          : a?.priority
+            ? `改作业：优先级 ${a.priority}`
+            : "改作业（截止时间 / 标题 / 优先级）",
   },
 
   move_material: {

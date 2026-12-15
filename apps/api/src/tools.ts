@@ -46,6 +46,11 @@ async function snapshot(tool: ToolName, args: any): Promise<any | null> {
       const t = await assertTask(args.taskId);
       return { id: t.id, status: t.status };
     }
+    case "update_task": {
+      const t = await assertTask(args.taskId);
+      // 只改 dueAt / title / priority 这三个字段，快照也只存这三个
+      return { id: t.id, dueAt: t.dueAt, title: t.title, priority: t.priority };
+    }
     default:
       return null; // 新建类操作只需要 after 里的 id，不需要旧值
   }
@@ -154,6 +159,16 @@ const impls: Record<ToolName, (args: any) => Promise<any>> = {
     return { taskId: t.id, status: a.status };
   },
 
+  update_task: async (a) => {
+    const t = await assertTask(a.taskId);
+    const patch: { dueAt?: string; title?: string; priority?: number } = {};
+    if (a.dueAt !== undefined) patch.dueAt = a.dueAt;
+    if (a.title !== undefined) patch.title = a.title;
+    if (a.priority !== undefined) patch.priority = a.priority;
+    await db.update(tasks).set(patch).where(eq(tasks.id, a.taskId));
+    return { taskId: t.id };
+  },
+
   move_material: async (a) => {
     await getMaterial(a.materialId);
     if (a.courseId) await assertCourse(a.courseId); // ★ 目标课程必须存在
@@ -227,6 +242,7 @@ const REVERTIBLE: Record<ToolName, boolean> = {
   create_task: true,
   delete_task: true,
   set_task_status: true,
+  update_task: true,
   move_material: true,
   create_schedule_slot: true,
   generate_report: true,
@@ -289,6 +305,12 @@ export async function revert(opId: string) {
       break;
     case "set_task_status":
       await db.update(tasks).set({ status: before.status }).where(eq(tasks.id, before.id));
+      break;
+    case "update_task":
+      await db
+        .update(tasks)
+        .set({ dueAt: before.dueAt, title: before.title, priority: before.priority })
+        .where(eq(tasks.id, before.id));
       break;
     case "move_material":
       // 把课程和文件夹都还原（before 里存了全部字段）

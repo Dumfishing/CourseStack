@@ -117,9 +117,11 @@ const PlanSchema = z
   .refine(
     (p) =>
       p.intent !== "manage" ||
-      p.steps.some((s) => s.tool === "set_task_status" || s.tool === "delete_task"),
+      p.steps.some(
+        (s) => s.tool === "set_task_status" || s.tool === "delete_task" || s.tool === "update_task",
+      ),
     {
-      message: "intent 为 manage 时 steps 必须包含 set_task_status 或 delete_task",
+      message: "intent 为 manage 时 steps 必须包含 set_task_status / delete_task / update_task",
       path: ["steps"],
     },
   );
@@ -173,7 +175,8 @@ export async function makePlan(text: string): Promise<PlanResult> {
     "    这类用户意图的 intent 填 manage；只有「给已有作业排时间」仍填 schedule（但不需 create_task）。\n" +
     "15. delete_task 只在用户明确说「删除 / 删掉 / 移除 / 不要了」某条作业时使用；\n" +
     "    用户确认由执行阶段的服务端闸门自动完成，规划阶段照常把 delete_task 写进 steps，不要因为需要确认就省略；\n" +
-    "    用户只是说「做完 / 已完成 / 标记完成 / 推迟」时用 set_task_status，不要用 delete_task；\n" +
+    "    用户只是说「做完 / 已完成 / 标记完成」时用 set_task_status，不要用 delete_task；\n" +
+    "    用户说「推迟 / 延期 / 改截止时间 / 改标题 / 改优先级」时用 update_task（它支持改 dueAt、title、priority），不要用 delete_task；\n" +
     "    不确定用户指哪条作业时，先用 list_tasks 查，不要凭空猜 taskId。";
 
   const userMsg = { role: "user" as const, content: text };

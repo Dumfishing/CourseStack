@@ -42,15 +42,29 @@ export async function scanDir(rootInput: string, opts: ScanDirOptions = {}): Pro
   const st = await stat(root).catch(() => null);
   if (!st) throw new Error("目录或文件不存在");
 
-  // 归属课程：显式指定 > 第一门课；没有课程时拒绝（materials.course_id 非空）
-  let courseId = opts.courseId;
-  if (!courseId) {
-    const all = await db.select().from(courses);
-    if (!all.length) throw new Error("请先创建一门课程，再扫描资料");
-    courseId = all[0].id;
+  // 归属课程：显式指定 > 一级子目录名匹配课程名 > 第一门课
+  const allCourses = await db.select().from(courses);
+  if (!allCourses.length) throw new Error("请先创建一门课程，再扫描资料");
+
+  const explicit = opts.courseId;
+  if (explicit && !allCourses.some((c) => c.id === explicit)) {
+    throw new Error(`课程 ${explicit} 不存在`);
   }
-  const exists = (await db.select().from(courses)).some((c) => c.id === courseId);
-  if (!exists) throw new Error(`课程 ${courseId} 不存在`);
+  const defaultCourseId = explicit ?? allCourses[0].id;
+
+  /** 按一级子目录名找课程：demo-materials/计算机网络/xx.docx → 计算机网络 */
+  const courseFor = (abs: string): string => {
+    if (explicit) return explicit!;
+    const seg = path.relative(root, abs).split(/[\\/]/);
+    if (seg.length >= 2) {
+      const folder = seg[0].trim();
+      const hit =
+        allCourses.find((c) => c.name === folder) ??
+        allCourses.find((c) => folder.includes(c.name) || c.name.includes(folder));
+      if (hit) return hit.id;
+    }
+    return defaultCourseId;
+  };
 
   const files = await walk(root, { maxFiles: opts.maxFiles ?? 500 });
   const failures: ScanDirResult["failures"] = [];
@@ -73,7 +87,7 @@ export async function scanDir(rootInput: string, opts: ScanDirOptions = {}): Pro
     await db.delete(materials).where(eq(materials.id, matId));
     await db.insert(materials).values({
       id: matId,
-      courseId,
+      courseId: courseFor(f.abs),
       title: path.basename(f.abs),
       folderId: path.relative(root, path.dirname(f.abs)) || null,
       tag: f.ext,
@@ -105,7 +119,7 @@ export async function scanDir(rootInput: string, opts: ScanDirOptions = {}): Pro
     ok,
     failed: failures.length,
     chunks,
-    courseId,
+    courseId: defaultCourseId,
     failures,
   };
 }

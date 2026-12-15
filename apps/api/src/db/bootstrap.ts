@@ -1,5 +1,5 @@
 import { client, db } from "./client";
-import { courses, materials, tasks } from "./schema";
+import { courses, materialChunks, materials, tasks } from "./schema";
 
 // 建表语句：全部 IF NOT EXISTS，可重复执行
 const DDL = [
@@ -124,7 +124,7 @@ export async function seedIfEmpty() {
     createdAt: now,
   });
 
-  await db.insert(materials).values([
+  const seededMaterials = [
     mk(c1, "第3章 树与二叉树.pdf", "pdf", "课件",
       "本周作业：实现二叉树的前中后序遍历。截止时间周五 23:59。"),
     mk(c1, "第三周 课件-线性表.pptx", "pptx", "课件",
@@ -137,7 +137,27 @@ export async function seedIfEmpty() {
       "实验报告要求：截图不少于 5 张，下周一上课时提交。"),
     mk(c2, "计算机网络 复习提纲.pdf", "pdf", "复习",
       "覆盖第一到第六章，重点在传输层。"),
-  ]);
+  ];
+  await db.insert(materials).values(seededMaterials);
+
+  // ★ 分块：资料问答走的是 material_chunks，不是 materials.content。
+  //   新装环境还没扫描过，不补这一步的话 /api/ask 会一直「资料里没有找到相关内容」。
+  const splitChunks = (text: string): string[] => {
+    const parts = text.split(/(?<=[。！？])/).map((s) => s.trim()).filter(Boolean);
+    return parts.length ? parts : [text];
+  };
+  const seededChunks = seededMaterials.flatMap((m) =>
+    splitChunks(m.content).map((text, i) => ({
+      id: `${m.id}-${i}`,
+      materialId: m.id,
+      seq: i,
+      text,
+      label: `第${i + 1}段`,
+      locatorKind: "para",
+      locatorValue: i + 1,
+    })),
+  );
+  await db.insert(materialChunks).values(seededChunks);
 
   await db.insert(tasks).values([
     {

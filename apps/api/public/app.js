@@ -20,6 +20,7 @@ const state = {
   activeCourse: null,
   view: "overview",
   slotView: "list",
+  weekOffset: 0,
   matQ: "",
   plan: null,
   runId: null,
@@ -474,6 +475,8 @@ function renderSlots() {
   const mode = state.slotView;
   ul.classList.toggle("hidden", mode !== "list");
   week.classList.toggle("hidden", mode !== "week");
+  const nav = $("#week-nav");
+  if (nav) nav.classList.toggle("hidden", mode !== "week");
 
   if (!state.slots.length) {
     ul.innerHTML = `<div class="empty">还没有日程。让 AI 说一句「给作业排个时间」试试。</div>`;
@@ -509,9 +512,10 @@ function renderSlots() {
 
 function renderWeekGrid(week) {
   const now = new Date();
+  const offset = state.weekOffset || 0;
   const start = new Date(now);
   const dow = (now.getDay() + 6) % 7; // 周一=0 … 周日=6
-  start.setDate(now.getDate() - dow);
+  start.setDate(now.getDate() - dow + offset * 7);
   start.setHours(0, 0, 0, 0);
 
   const days = [];
@@ -588,9 +592,10 @@ function renderWeekGrid(week) {
   }).join("");
 
   const nowMin = now.getHours() * 60 + now.getMinutes();
-  const nowLine = nowMin >= VIS_FROM && nowMin < VIS_TO
-    ? `<div class="wk-nowline" style="top:${((nowMin - VIS_FROM) / 60) * HOUR_H}px"><span>${pad2(now.getHours())}:${pad2(now.getMinutes())}</span></div>`
-    : "";
+  const nowLine =
+    offset === 0 && nowMin >= VIS_FROM && nowMin < VIS_TO
+      ? `<div class="wk-nowline" style="top:${((nowMin - VIS_FROM) / 60) * HOUR_H}px"><span>${pad2(now.getHours())}:${pad2(now.getMinutes())}</span></div>`
+      : "";
 
   week.innerHTML = `
     <div class="week-board">
@@ -600,6 +605,13 @@ function renderWeekGrid(week) {
         <div class="wk-cols">${cols}${nowLine}</div>
       </div>
     </div>`;
+
+  const label = $("#week-label");
+  if (label) {
+    const a = days[0];
+    const b = days[6];
+    label.textContent = `${a.getMonth() + 1}月${a.getDate()}日 – ${b.getMonth() + 1}月${b.getDate()}日${offset === 0 ? "（本周）" : ""}`;
+  }
 }
 
 function renderReports() {
@@ -677,6 +689,7 @@ const TOOL_CN = {
   create_task: "新建作业",
   delete_task: "删除作业",
   set_task_status: "改作业状态",
+  update_task: "改作业",
   move_material: "移动资料",
   create_schedule_slot: "安排日程",
   generate_report: "生成周报",
@@ -766,6 +779,8 @@ function stepResultCn(tool, result) {
       return "已删除作业";
     case "set_task_status":
       return `作业状态已改为「${TASK_STATUS_CN[result.status] || result.status || "完成"}」`;
+    case "update_task":
+      return "作业已修改";
     case "move_material":
       return "资料已移动到目标位置";
     case "generate_report":
@@ -900,6 +915,15 @@ $$("[data-slotview]").forEach((chip) => {
   };
 });
 
+$("#week-prev").onclick = () => {
+  state.weekOffset = (state.weekOffset || 0) - 1;
+  renderSlots();
+};
+$("#week-next").onclick = () => {
+  state.weekOffset = (state.weekOffset || 0) + 1;
+  renderSlots();
+};
+
 $("#btn-ask-mat").onclick = askAboutMaterial;
 $("#ask-q").onkeydown = (e) => { if (e.key === "Enter") askAboutMaterial(); };
 $("#btn-ask-close").onclick = () => $("#ask-answer").classList.add("hidden");
@@ -933,7 +957,8 @@ $("#btn-scan").onclick = async () => {
     toast(`扫描完成：成功 ${data.ok} 份、失败 ${data.failed} 份、切出 ${data.chunks} 块`);
     if (data.failures.length) {
       console.warn("扫描失败清单", data.failures);
-      toast(`有 ${data.failed} 份解析失败（详见控制台）`, true);
+      const names = data.failures.slice(0, 3).map((f) => f.name).join("、");
+      toast(`有 ${data.failed} 份解析失败：${names}${data.failed > 3 ? " 等" : ""}（详见控制台）`, true);
     }
     await loadAll();
   } catch (e) {

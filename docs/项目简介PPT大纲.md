@@ -34,7 +34,7 @@
 - AI 功能：多步计划、逐步执行、确认/跳过、整体撤销
 - 资料模块：扫描、解析（PDF/DOCX/PPTX/TXT）、检索、带引用问答
 
-## 第 8 页 · 工具矩阵（11 个受控工具）
+## 第 8 页 · 工具矩阵（12 个受控工具）
 | 工具 | 读/写 | 需确认 | 可撤销 |
 |---|---|---|---|
 | list_courses / search_materials / read_material_text / extract_todos | 只读 | 否 | — |

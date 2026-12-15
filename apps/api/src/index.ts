@@ -2,7 +2,7 @@ import "dotenv/config";
 import express from "express";
 import path from "node:path";
 import cors from "cors";
-import { eq, desc, asc } from "drizzle-orm";
+import { eq, and, desc, asc } from "drizzle-orm";
 import { CreateTaskInput, PatchTaskInput, ToolDefs, type ToolName } from "@xueqi/shared";
 import { db } from "./db/client";
 import { courses, tasks, operations, runs, steps, materials, materialChunks, scheduleSlots, reports } from "./db/schema";
@@ -162,6 +162,10 @@ app.post("/api/tasks", async (req, res) => {
         .map((i: { path: PropertyKey[]; message: string }) => `${i.path.join(".")}: ${i.message}`)
         .join("; "));
   }
+  // 工具层 create_task 会校验课程存在，这个手动接口也要对齐，避免脏数据
+  const [course] = await db.select().from(courses).where(eq(courses.id, parsed.data.courseId));
+  if (!course) return fail(res, 404, "NOT_FOUND", "课程不存在", parsed.data.courseId);
+
   const id = crypto.randomUUID();
   await db.insert(tasks).values({
     id,
@@ -404,6 +408,14 @@ async function executeRun(runId: string): Promise<ExecResult | null> {
 
   for (const st of rows) {
     const selfPos = pos++; // 这一步在计划里的位置（0 起），$stepN 的 N 就是它
+
+    // 每步之间检查是否被中止（abort 可能在两步之间发生）
+    const [curRun] = await db.select().from(runs).where(eq(runs.id, runId));
+    if (curRun?.status === "ABORTED") {
+      awaiting = null;
+      break;
+    }
+
     const runnable = st.status === "PENDING" || st.status === "CONFIRMED";
     if (!runnable) continue;
 
@@ -451,14 +463,19 @@ async function executeRun(runId: string): Promise<ExecResult | null> {
     }
   }
 
-  // 三种结局：有失败 → PARTIAL；有挂起 → AWAITING_CONFIRM；否则 DONE
-  const finalStatus = failMsg ? "PARTIAL" : awaiting ? "AWAITING_CONFIRM" : "DONE";
+  // 四种结局：被中止 → ABORTED；有失败 → PARTIAL；有挂起 → AWAITING_CONFIRM；否则 DONE
+  const [lastRun] = await db.select().from(runs).where(eq(runs.id, runId));
+  const aborted = lastRun?.status === "ABORTED";
+  const finalStatus = aborted ? "ABORTED" : failMsg ? "PARTIAL" : awaiting ? "AWAITING_CONFIRM" : "DONE";
 
   await db
     .update(runs)
     .set({
       status: finalStatus,
-      finishedAt: finalStatus === "PARTIAL" || finalStatus === "DONE" ? new Date().toISOString() : null,
+      finishedAt:
+        finalStatus === "PARTIAL" || finalStatus === "DONE" || finalStatus === "ABORTED"
+          ? new Date().toISOString()
+          : null,
     })
     .where(eq(runs.id, runId));
 
@@ -591,6 +608,29 @@ app.post("/api/runs/:id/undo", async (req, res) => {
   });
 });
 
+// ===== 中止执行 =====
+app.post("/api/runs/:id/abort", async (req, res) => {
+  const runId = req.params.id;
+  const [run] = await db.select().from(runs).where(eq(runs.id, runId));
+  if (!run) return fail(res, 404, "NOT_FOUND", "计划不存在", runId);
+  if (["DONE", "PARTIAL", "REVERTED", "ABORTED"].includes(run.status)) {
+    return fail(res, 409, "CONFLICT", `当前状态 ${run.status} 不能中止`, "只能中止未结束的计划");
+  }
+
+  // 等待确认的步骤重置为待执行，避免「整轮已中止却还有步骤等确认」的矛盾状态
+  await db
+    .update(steps)
+    .set({ status: "PENDING" })
+    .where(and(eq(steps.runId, runId), eq(steps.status, "AWAITING_CONFIRM")));
+
+  await db
+    .update(runs)
+    .set({ status: "ABORTED", finishedAt: new Date().toISOString() })
+    .where(eq(runs.id, runId));
+
+  res.json({ ok: true, data: { runId, status: "ABORTED" } });
+});
+
 // ===== 计划列表 =====
 app.get("/api/runs", async (_req, res) => {
   const rows = await db.select().from(runs).orderBy(desc(runs.createdAt));
@@ -646,6 +686,16 @@ app.patch("/api/tasks/:id", async (req, res) => {
 
 app.use((_req, res) => {
   fail(res, 404, "NOT_FOUND", "接口不存在");
+});
+
+// ===== 兜底错误处理 =====
+// express.json() 遇到非法 JSON 会抛 SyntaxError，默认返回 HTML 堆栈页（还带服务器路径）；
+// 这里统一转成项目约定的 { ok:false, error:{ code, message, hint } }
+app.use((err: any, _req: any, res: any, _next: any) => {
+  if (err?.type === "entity.parse.failed" || err instanceof SyntaxError) {
+    return fail(res, 400, "INVALID_PARAM", "请求体不是合法 JSON", String(err.message ?? "").slice(0, 120));
+  }
+  fail(res, 500, "INTERNAL", "服务器内部错误", String(err?.message ?? err).slice(0, 200));
 });
 
 await ensureSchema();
