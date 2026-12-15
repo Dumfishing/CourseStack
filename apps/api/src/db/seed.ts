@@ -1,11 +1,12 @@
 import { db } from "./client";
-import { courses, materials, operations, reports, scheduleSlots, tasks } from "./schema";
+import { courses, materialChunks, materials, operations, reports, scheduleSlots, tasks } from "./schema";
 
 // 清空（先清子表再清主表）
 await db.delete(operations);
 await db.delete(scheduleSlots);
 await db.delete(reports);
 await db.delete(tasks);
+await db.delete(materialChunks);
 await db.delete(materials);
 await db.delete(courses);
 
@@ -43,7 +44,7 @@ const mk = (
   createdAt: now,
 });
 
-await db.insert(materials).values([
+const seededMaterials = [
   mk(c1, "第3章 树与二叉树.pdf", "pdf", "课件",
     "本周作业：实现二叉树的前中后序遍历。截止时间周五 23:59。"),
   mk(c1, "第三周 课件-线性表.pptx", "pptx", "课件",
@@ -60,7 +61,26 @@ await db.insert(materials).values([
     "习题 3.1 到 3.12，下周二交。"),
   mk(c4, "英语作文模板.docx", "docx", "资料",
     "期末作文模板，考前背熟。"),
-]);
+];
+await db.insert(materials).values(seededMaterials);
+
+// ★ 分块：资料问答读的是 material_chunks，不是 materials.content
+const splitChunks = (text: string): string[] => {
+  const parts = text.split(/(?<=[。！？])/).map((s) => s.trim()).filter(Boolean);
+  return parts.length ? parts : [text];
+};
+const seededChunks = seededMaterials.flatMap((m) =>
+  splitChunks(m.content).map((text, i) => ({
+    id: `${m.id}-${i}`,
+    materialId: m.id,
+    seq: i,
+    text,
+    label: `第${i + 1}段`,
+    locatorKind: "para",
+    locatorValue: i + 1,
+  })),
+);
+await db.insert(materialChunks).values(seededChunks);
 
 await db.insert(tasks).values([
   {
