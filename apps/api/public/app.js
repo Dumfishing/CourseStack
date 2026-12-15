@@ -899,6 +899,55 @@ function opDetailRows(op) {
   return rows;
 }
 
+/* ---------------- 撤销二次确认（+ 今日不再提醒） ---------------- */
+
+function undoDayKey() {
+  const d = new Date();
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+function undoSkippedToday() {
+  try {
+    return localStorage.getItem("courseStack.undoSkipDay") === undoDayKey();
+  } catch {
+    return false;
+  }
+}
+
+let pendingUndoAction = null;
+
+function askUndoConfirm(onConfirm) {
+  if (undoSkippedToday()) {
+    onConfirm();
+    return;
+  }
+  pendingUndoAction = onConfirm;
+  $("#undo-no-remind").checked = false;
+  $("#undo-dialog").classList.remove("hidden");
+}
+
+function closeUndoDialog() {
+  pendingUndoAction = null;
+  $("#undo-dialog").classList.add("hidden");
+}
+
+$("#undo-confirm-ok").onclick = () => {
+  if ($("#undo-no-remind").checked) {
+    try {
+      localStorage.setItem("courseStack.undoSkipDay", undoDayKey());
+    } catch {
+      /* localStorage 不可用时忽略，只影响"今日不再提醒" */
+    }
+  }
+  const fn = pendingUndoAction;
+  closeUndoDialog();
+  if (fn) fn();
+};
+$("#undo-confirm-cancel").onclick = closeUndoDialog;
+$("#undo-dialog").onclick = (ev) => {
+  if (ev.target === $("#undo-dialog")) closeUndoDialog();
+};
+
 function openOpDetail(id) {
   const op = state.ops.find((x) => x.id === id);
   if (!op) return;
@@ -920,17 +969,19 @@ function openOpDetail(id) {
     </div>`;
   $("#op-modal").classList.remove("hidden");
   const rv = $("#op-modal-revert");
-  if (rv) rv.onclick = async () => {
-    rv.disabled = true;
-    try {
-      await api(`/api/operations/${op.id}/revert`, { method: "POST" });
-      toast("已撤销，数据回到执行前");
-      $("#op-modal").classList.add("hidden");
-      await loadAll();
-    } catch (e) {
-      toast(e.message, true);
-      rv.disabled = false;
-    }
+  if (rv) rv.onclick = () => {
+    askUndoConfirm(async () => {
+      rv.disabled = true;
+      try {
+        await api(`/api/operations/${op.id}/revert`, { method: "POST" });
+        toast("已撤销，数据回到执行前");
+        $("#op-modal").classList.add("hidden");
+        await loadAll();
+      } catch (e) {
+        toast(e.message, true);
+        rv.disabled = false;
+      }
+    });
   };
 }
 
@@ -957,17 +1008,19 @@ function renderOps() {
   }).join("");
 
   ul.querySelectorAll("button[data-op]").forEach((btn) => {
-    btn.onclick = async (ev) => {
+    btn.onclick = (ev) => {
       ev.stopPropagation();
-      btn.disabled = true;
-      try {
-        await api(`/api/operations/${btn.dataset.op}/revert`, { method: "POST" });
-        toast("已撤销，数据回到执行前");
-        await loadAll();
-      } catch (e) {
-        toast(e.message, true);
-        btn.disabled = false;
-      }
+      askUndoConfirm(async () => {
+        btn.disabled = true;
+        try {
+          await api(`/api/operations/${btn.dataset.op}/revert`, { method: "POST" });
+          toast("已撤销，数据回到执行前");
+          await loadAll();
+        } catch (e) {
+          toast(e.message, true);
+          btn.disabled = false;
+        }
+      });
     };
   });
 
@@ -1818,32 +1871,34 @@ $("#btn-skip").onclick = async () => {
   } catch (e) { toast(e.message, true); }
 };
 
-$("#btn-undo").onclick = async () => {
+$("#btn-undo").onclick = () => {
   if (!state.runId) return;
   const btn = $("#btn-undo");
-  btn.disabled = true;
-  try {
-    const r = await api(`/api/runs/${state.runId}/undo`, { method: "POST" });
-    toast(`已撤销 ${r.revertedCount} 步` + (r.allReverted ? "，数据已回到执行前" : "，部分未撤销"));
-    const detail = await api(`/api/runs/${state.runId}`);
-    renderRun({
-      runId: state.runId,
-      status: detail.status,
-      done: 0,
-      failed: 0,
-      error: null,
-      awaiting: null,
-      steps: detail.steps.map((s) => ({
-        stepId: s.id, idx: s.idx, tool: s.tool, status: s.status,
-        result: s.result, error: s.error,
-      })),
-    });
-    await loadAll();
-  } catch (e) {
-    toast(e.message, true);
-  } finally {
-    btn.disabled = false;
-  }
+  askUndoConfirm(async () => {
+    btn.disabled = true;
+    try {
+      const r = await api(`/api/runs/${state.runId}/undo`, { method: "POST" });
+      toast(`已撤销 ${r.revertedCount} 步` + (r.allReverted ? "，数据已回到执行前" : "，部分未撤销"));
+      const detail = await api(`/api/runs/${state.runId}`);
+      renderRun({
+        runId: state.runId,
+        status: detail.status,
+        done: 0,
+        failed: 0,
+        error: null,
+        awaiting: null,
+        steps: detail.steps.map((s) => ({
+          stepId: s.id, idx: s.idx, tool: s.tool, status: s.status,
+          result: s.result, error: s.error,
+        })),
+      });
+      await loadAll();
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      btn.disabled = false;
+    }
+  });
 };
 
 $("#btn-discard").onclick = () => { clearPlan(); toast("已放弃计划"); };

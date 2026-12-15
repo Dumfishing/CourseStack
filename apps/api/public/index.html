@@ -319,6 +319,18 @@
   </div>
 </div>
 
+<div class="modal-backdrop hidden" id="undo-dialog">
+  <div class="modal-card undo-card">
+    <div class="modal-head"><b>确定要撤销吗？</b></div>
+    <div class="undo-text">撤销后数据会恢复到操作前的样子，且此次撤销不可逆。</div>
+    <label class="undo-check"><input type="checkbox" id="undo-no-remind" /> 今日撤销操作不再提醒</label>
+    <div class="op-actions">
+      <button class="btn primary small" id="undo-confirm-ok">确定</button>
+      <button class="btn ghost small" id="undo-confirm-cancel">取消</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast" class="toast hidden"></div>
 <script src="./app.js"></script>
 </body>
