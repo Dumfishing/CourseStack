@@ -961,7 +961,7 @@ function openOpDetail(id) {
     : "";
   $("#op-modal-body").innerHTML = `
     <div class="op-summary">${esc(opSummary(op))}</div>
-    <div class="op-time">${fmt(op.createdAt)}</div>
+    <div class="op-time">${fmt(op.createdAt)} 操作${done ? ` · ${fmt(op.revertedAt)} 撤销` : ""}</div>
     ${table}
     <div class="op-note">撤销会把数据恢复成这次操作之前的样子。</div>
     <div class="op-actions">
