@@ -153,6 +153,7 @@ export async function makePlan(text: string): Promise<PlanResult> {
     "2. tool 必须是下面列出的工具之一，名字要精确，不许自创。\n" +
     "3. 每个 step 的 args 必须符合该工具的参数要求，不要多写字段；没有的参数就不要写。\n" +
     "4. 先定 intent：archive（整理归类 / 资料改名移动）/ schedule（排期）/ report（生成或查询汇总）/ manage（修改或删除已有作业）/ unknown。只要能归入前四类，就不许填 unknown。\n" +
+    "   但如果用户要做的事没有任何工具能做（超出工具能力，例如「删除一份资料」），也填 unknown，并在 clarify 里说明原因和能替代做到的部分。\n" +
     "5. 只有动作和对象都不明确时才填 unknown（例如「弄一下」「随便弄弄」「处理一下你看着办」）；此时 steps 必须是空数组 []，clarify 里列 1-3 个要问的问题。\n" +
     "   「课件文件名太乱了统一一下」「资料太乱整理一下」里的「统一 / 整理 / 归类」都算动作明确，intent 是 archive，不要填 unknown。\n" +
     "   「把资料弄一下」「帮我处理一下」这类只有泛泛动词、没说清要做什么的，算动作不明确，intent 填 unknown，不要猜成 archive。\n" +
@@ -186,7 +187,12 @@ export async function makePlan(text: string): Promise<PlanResult> {
     "16. 用户说的是「资料 / 课件 / 文件 / 资料名」时，只用资料相关工具（search_materials / read_material_text / move_material / rename_material / extract_todos），\n" +
     "    不要用作业工具（list_tasks / update_task / set_task_status / delete_task）；用户没提到作业时不要查 list_tasks。\n" +
     "    资料改名用 rename_material（title 写新名字），不要用 update_task。\n" +
-    "    例：「英语作文模板应该是高数的期末复习资料，名字起错了」→ intent 填 archive：search_materials → rename_material / move_material（归到高等数学）。";
+    "    例：「英语作文模板应该是高数的期末复习资料，名字起错了」→ intent 填 archive：search_materials → rename_material / move_material（归到高等数学）。\n" +
+    "17. 用户要做的事没有对应工具时，不要硬凑别的工具来「假装做到」（例如不能用 update_task 去改资料名，也不能用 move_material 冒充删除资料）。\n" +
+    "    intent 填 unknown，steps 必须是空数组 []，在 clarify 里直说：「目前没有 xxx 的工具，做不了」，并说明能替代做到的部分。\n" +
+    "    例：「把这份资料删掉」→ 工具只能搜索 / 读取 / 移动 / 改名资料，不能删除 → \n" +
+    "       intent 填 unknown，steps []，clarify 写「目前没有删除资料的工具；需要的话可以帮你把它移到别的课程或文件夹」。\n" +
+    "    例：「把数据结构这门课改名」→ 没有修改课程的工具 → intent 填 unknown，clarify 说明做不了。";
 
   const userMsg = { role: "user" as const, content: text };
   const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
