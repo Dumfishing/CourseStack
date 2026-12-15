@@ -12,6 +12,13 @@ export class ToolError extends Error {
 /* ===================== 公共小工具 ===================== */
 
 async function getMaterial(id: string) {
+  if (String(id).startsWith("$step")) {
+    throw new ToolError(
+      "NOT_FOUND",
+      "上一步没有查到匹配的资料（结果为空），所以这一步无法执行",
+      "可以换个更短的关键词重试",
+    );
+  }
   const [m] = await db.select().from(materials).where(eq(materials.id, id));
   if (!m) throw new ToolError("NOT_FOUND", `资料 ${id} 不存在`);
   return m;
@@ -24,9 +31,36 @@ async function assertCourse(courseId: string) {
 }
 
 async function assertTask(taskId: string) {
+  // 未解析的 $stepN 占位符：说明上一步没查到结果，给一句人话而不是「作业 $step0 不存在」
+  if (String(taskId).startsWith("$step")) {
+    throw new ToolError(
+      "NOT_FOUND",
+      "上一步没有查到匹配的作业（结果为空），所以这一步无法执行",
+      "可以换个更短的关键词重试，或先在「作业」页确认标题",
+    );
+  }
   const [t] = await db.select().from(tasks).where(eq(tasks.id, taskId));
   if (!t) throw new ToolError("NOT_FOUND", `作业 ${taskId} 不存在`, taskId);
   return t;
+}
+
+/** 宽松匹配：整串 → 空格分词 → 二元组覆盖率 → 单字覆盖率（应对词序不同 / 少字） */
+function looseMatch(hay: string, q: string): boolean {
+  if (hay.includes(q)) return true;
+  const tokens = q.split(/\s+/).filter(Boolean);
+  if (tokens.length > 1 && tokens.some((tk) => hay.includes(tk))) return true;
+  const grams: string[] = [];
+  for (let i = 0; i < q.length - 1; i++) grams.push(q.slice(i, i + 2));
+  if (grams.length) {
+    const hit = grams.filter((g) => hay.includes(g)).length;
+    if (hit / grams.length >= 0.5) return true;
+  }
+  const chars = Array.from(new Set(q.replace(/\s+/g, "")));
+  if (chars.length) {
+    const hit = chars.filter((c) => hay.includes(c)).length;
+    if (hit / chars.length >= 0.7) return true;
+  }
+  return false;
 }
 
 /** 执行前拍快照：只存「回滚需要的全部字段」 */
@@ -74,13 +108,9 @@ const impls: Record<ToolName, (args: any) => Promise<any>> = {
       if (a.courseId && m.courseId !== a.courseId) return false;
       if (ext && String(m.ext ?? "").toLowerCase() !== ext) return false;
       if (tokens.length === 0) return true;
-      // 任一词命中标题 / 正文 / 课程名
-      return tokens.some(
-        (t) =>
-          m.title.includes(t) ||
-          String(m.content ?? "").includes(t) ||
-          nameOf(m.courseId).includes(t),
-      );
+      // 任一词命中标题 / 正文 / 课程名（支持词序不同的宽松匹配）
+      const hay = `${m.title} ${String(m.content ?? "")} ${nameOf(m.courseId)}`;
+      return tokens.some((t) => looseMatch(hay, t));
     });
 
     return { count: items.length, items };
@@ -114,7 +144,7 @@ const impls: Record<ToolName, (args: any) => Promise<any>> = {
       .filter((t) => {
         if (a.courseId && t.courseId !== a.courseId) return false;
         if (a.status && t.status !== a.status) return false;
-        if (q && !`${t.title} ${nameOf(t.courseId)}`.includes(q)) return false;
+        if (q && !looseMatch(`${t.title} ${nameOf(t.courseId)}`, q)) return false;
         return true;
       })
       .map((t) => ({

@@ -176,6 +176,7 @@ export async function makePlan(text: string): Promise<PlanResult> {
     "13. 不要把 extract_todos 的返回值整包塞进 create_task；extract_todos 只读、不落库。\n" +
     "14. 对「已经存在的某条作业」改状态、删除、或排期（例如「把之前的二叉树实验标为完成」「删掉那条过期的作业」「给已建好的计网实验排时间」），\n" +
     '    第一步一律用 list_tasks（可用 q 按标题过滤、courseId 限定课程），后续步骤的 taskId 写 "$step0"。\n' +
+    "    q 用短关键词（如「二叉树」「计网实验」），不要整句照抄用户的话。\n" +
     "    这类用户意图的 intent 填 manage；只有「给已有作业排时间」仍填 schedule（但不需 create_task）。\n" +
     "15. delete_task 只在用户明确说「删除 / 删掉 / 移除 / 不要了」某条作业时使用；\n" +
     "    用户确认由执行阶段的服务端闸门自动完成，规划阶段照常把 delete_task 写进 steps，不要因为需要确认就省略；\n" +
