@@ -48,14 +48,47 @@
     <!-- 总览 -->
     <section class="view" id="view-overview">
       <div class="hero">
-        <div>
-          <div class="hero-kicker" id="today-line"></div>
+        <div class="hero-main">
+          <div class="hero-top">
+            <div class="hero-kicker" id="today-line"></div>
+            <div class="resume-wrap" id="resume-wrap">
+              <span class="resume-pill" id="resume-pill">⏳ 有 1 个计划在等你确认</span>
+              <div class="resume-card" id="resume-card">
+                <b>📌 继续上次的计划</b>
+                <div class="resume-text" id="resume-text"></div>
+                <div class="resume-actions">
+                  <button class="btn primary small" id="btn-resume-go">继续</button>
+                  <button class="btn ghost small" id="btn-resume-drop">放弃</button>
+                </div>
+              </div>
+            </div>
+          </div>
           <h1 id="greet">同学，你好。</h1>
-          <p class="hero-sub">资料、作业、日程 —— 一句话交给课栈，先看计划再执行。</p>
+          <p class="hero-sub" id="hero-sub" title="点一下换一句">资料、作业、日程 —— 一句话交给课栈，先看计划再执行。</p>
         </div>
-        <div class="hero-actions">
-          <button class="btn primary" id="hero-plan">试试一句话</button>
-          <button class="btn ghost" id="hero-report">生成本周周报</button>
+        <div class="hero-bento">
+          <button class="tile tile-big" id="hero-next" type="button">
+            <span class="tile-ico">➡</span>
+            <span class="tile-body">
+              <span class="tile-title">下一步做什么</span>
+              <span class="tile-sub" id="hero-next-sub">看看今天先做哪条</span>
+            </span>
+          </button>
+          <button class="tile" id="hero-rand" type="button">
+            <span class="tile-ico">🎲</span>
+            <span class="tile-body">
+              <span class="tile-title">今天干哪个？</span>
+              <span class="tile-sub">随机抽一条作业</span>
+            </span>
+          </button>
+          <button class="tile" id="hero-report" type="button">
+            <span class="tile-ico">📄</span>
+            <span class="tile-body">
+              <span class="tile-title">生成本周周报</span>
+              <span class="tile-sub">一句话生成</span>
+            </span>
+          </button>
+          <div class="pick-card hidden" id="pick-card"></div>
         </div>
       </div>
 

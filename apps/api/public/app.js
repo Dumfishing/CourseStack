@@ -16,6 +16,7 @@ const state = {
   materials: [],
   slots: [],
   reports: [],
+  runs: [],
   filter: "all",
   activeCourse: null,
   view: "overview",
@@ -1041,7 +1042,7 @@ function renderRun(result) {
 /* ---------------- 数据加载 ---------------- */
 
 async function loadAll() {
-  const [courses, tasks, toolList, ops, materials, slots, reports] = await Promise.all([
+  const [courses, tasks, toolList, ops, materials, slots, reports, runs] = await Promise.all([
     api("/api/courses"),
     api("/api/tasks"),
     api("/api/tools"),
@@ -1049,6 +1050,7 @@ async function loadAll() {
     api("/api/materials"),
     api("/api/slots"),
     api("/api/reports"),
+    api("/api/runs"),
   ]);
   state.courses = courses;
   state.tasks = tasks;
@@ -1057,6 +1059,7 @@ async function loadAll() {
   state.materials = materials;
   state.slots = slots;
   state.reports = reports;
+  state.runs = runs;
 
   $("#new-course").innerHTML = state.courses
     .map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("");
@@ -1071,6 +1074,8 @@ async function loadAll() {
   renderReports();
   renderOps();
   renderToolStrip();
+  renderHeroNext();
+  await renderResume();
 
   const dot = $("#conn");
   dot.className = "dot ok";
@@ -1181,11 +1186,289 @@ $("#btn-add").onclick = async () => {
   } catch (e) { toast(e.message, true); }
 };
 
-$("#hero-plan").onclick = () => { $("#ask-input").focus(); };
-$("#hero-report").onclick = () => {
-  $("#ask-input").value = "生成一份本周的学习周报";
+/* ---------------- 总览 hero：下一步 / 抽一个 / 续上次 / 随机 tips ---------------- */
+
+const HERO_TIPS = [
+  "💡 在「资料」页扫描一个文件夹，本地 PDF / Word / PPT 就都进课栈啦",
+  "📚 资料问答会给出原文引用，不怕 AI 瞎编 (๑•̀ㅂ•́)و✧",
+  "🛡 删除、移动、排日程之前，我都会先问你一句，放心",
+  "↩️ 左侧「操作历史」里每一步都能单独撤销，手滑也不怕",
+  "🎲 选择困难？点「今天干哪个？」，让骰子替你决定",
+  "⏳ 有没做完的计划时，右上角会冒个小胶囊，鼠标放上去能继续",
+  "📄 周报里的作业清单是实时从你的待办里算出来的，不掺水",
+  "🗂 资料页的「＋ 新增课程」随时能加一门新课",
+  "🔍 搜资料记不住全名没关系，打几个关键词就行",
+  "📝 说一句「把某某标为完成」，作业状态就改了",
+  "⏰ 让 AI 排时间之前，先点「下一步做什么」看看推荐",
+  "🌱 每天只做三件最重要的作业，比通宵赶完十件更稳 (｡•̀ᴗ-)✧",
+  "🐸 先吃掉那只最丑的青蛙——把最不想做的作业排在第一个时段",
+  "🧠 复习间隔越大越不容易忘：今天、明天、周末各来一遍",
+  "📵 专注 25 分钟，手机反扣。真的有用 ✧(≖ ◡ ≖✿)",
+  "☕ 卡住的时候起来倒杯水，回来可能就想通了 (・∀・)",
+  "🌙 熬夜写出来的报告，第二天你可能会看不懂自己写了什么 (つд⊂)",
+  "📖 作业截止前 24 小时开始做，焦虑少一半",
+  "🎯 目标定「今天看完 3 个小节」比「今天学完一章」靠谱",
+  "🧹 每周日花 10 分钟整理资料夹，下周感谢自己",
+  "📊 做完的作业记得标「已完成」，周报更好看 (๑•̀ㅂ•́)و✧",
+  "🕰 给计划留点空白，才不容易一乱就崩",
+  "🍅 番茄钟：25 分钟专注 + 5 分钟休息，四个一组",
+  "📎 扫描目录按课程分文件夹，资料会自动归到对应课程",
+  "💬 不知道先做哪条？问自己：哪条截止最早？",
+  "🎓 实验报告先列提纲再动笔，能省一半时间",
+  "😴 睡够 7 小时，比多熬一晚记住的东西多得多",
+  "📚 课本别从第一页看，先看目录和结尾小结 (￣▽￣)ノ",
+  "🧩 把大作业拆成 3 个 20 分钟的小任务，就没那么吓人了",
+  "🔥 白天：还早还早。晚上：DDL 战士上线！(╯°□°)╯︵ ┻━┻",
+  "🌈 今天也辛苦了，喝口水、伸个懒腰吧 ヽ(•̀ω•́ )ゝ",
+  "📌 待办太多的时候，删掉几条也是一种整理",
+  "🗒 日程排太满 = 没排，留 20% 的余量",
+  "🎧 学之前先想好「学完要能说出什么」，效率会高很多",
+  "🍀 好事会发生在努力的人身上，今天也要加油 (๑˃̵ᴗ˂̵)",
+  "🪄 想不起知识点时，先试着讲给自己听",
+  "📦 资料多了以后，用课程筛选会清爽很多",
+  "⏱ 两分钟能做完的事，现在就做",
+  "🧭 先定「这周最重要的三件事」，再排每一天",
+  "🖊 手写一遍比看三遍记得牢（真的）",
+  "🌤 早起第一小时别刷手机，一天都会顺 (๑•́ ₃ •̀๑)",
+  "📅 给作业设上截止时间，AI 才能帮你排",
+  "🥤 忘喝水的时候，身体比脑子先罢工",
+  "🎨 换个地方学习，比如图书馆窗边，记忆会更牢",
+  "🧪 实验报告：目的、步骤、现象、结论，四段就够了",
+  "💡 不会的题，先写「我卡在哪一步」",
+  "📖 读 PPT 不如读课本，读课本不如自己画一遍结构图",
+  "🛌 「再睡五分钟」——人类历史上最大的谎言 (￣▽￣)",
+  "🚶 每 45 分钟起来走动 2 分钟",
+  "🗓 周五晚上别排任务，留给自己",
+  "📝 想到什么记下来，大脑是用来思考不是用来存储的",
+  "🪜 每周末回看这周做了什么，写三行就行",
+  "🎯 做到 80 分就能交付了，完美主义会拖死你",
+  "🎁 给完成的任务打个勾，大脑会奖励你一点多巴胺 ✨",
+  "🔔 把通知关掉，世界安静一半",
+  "🧘 深呼吸三次再开始写作业，真的能沉下心",
+  "🕹 把学习任务当游戏关卡，一次只打一关",
+  "🌙 睡前想好明天第一件事，早上会轻松很多",
+  "🍵 别空腹学习，低血糖会让你看不进书",
+  "🪴 桌面清一点，注意力多一点",
+  "📚 同一门课的作业连着做，切换成本更低",
+  "🗂 老师：这题不难。你：打开作业后沉默了三分钟 (・_・;)",
+  "📝 写报告先写结论，再补过程",
+  "🧠 记忆小技巧：把知识点编成一个小故事",
+  "⏳ 计划赶不上变化？改计划不丢人，放弃才丢人",
+  "📖 读题读两遍，圈出「要求」和「限制」",
+  "🎯 今天只定一个必须完成的目标",
+  "🫖 泡杯茶，慢慢来，来得及 (´｡• ᵕ •｡`)",
+  "📦 资料起个清楚的名字，以后搜起来快很多",
+  "🖇 三分钟以内能做完的，立刻做",
+  "📚 考试范围：整本书。老师：都在课上讲过 (゜-゜)",
+  "🛋 允许自己休息，休息也是计划的一部分",
+  "🎓 考前从「最没把握」的地方开始复习",
+  "📝 错题本别抄题，只抄错因",
+  "🌊 焦虑的时候，先把最显眼的那件事做完",
+  "🪄 把「我做不到」换成「我还没试过这个方法」",
+  "👀 眼睛累了看看 20 米外的东西 20 秒",
+  "🔢 骰子决定不了的，说明你心里其实有答案",
+  "🌙 睡前 10 分钟不刷手机，睡眠质量好很多",
+  "📖 看不懂的段落，读出声试试",
+  "🎯 学习的重点不是记住知识，是能用出来",
+  "📅 距离 DDL 还有 1 天 = 24 小时 = 1440 分钟 = 别慌",
+  "🪶 周五清空这周欠的账，周末更轻松",
+  "🌤 好天气也是去图书馆的理由 (๑•̀ㅂ•́)و",
+  "📝 笔记写得漂亮不如写得自己看得懂",
+  "💀 「我明天一定开始写」——明天的你也是这么想的",
+  "🎲 选择困难？点个骰子，然后接受它的答案",
+  "🕰 计划里的休息时间，请像上课一样认真对待",
+  "🍁 不同学科的作业分开排，脑子不用来回切",
+  "📎 扫描完的资料，记得点开看看正文对不对",
+  "🎓 答辩前记得把演示流程走一遍 (ﾉ◕ヮ◕)ﾉ*:･ﾟ✧",
+  "😱 明天要交的作业，今天还没动？没关系，先深呼吸",
+  "🪄 干净桌面 = 干净脑子",
+  "🌙 明天做的事，写到明天的清单里",
+  "🎯 把「我想学」换成「今天学 20 分钟」",
+  "📚 课本边角的注释，有时比正文更有用",
+  "🎓 课代表：作业截止周五。你：周五是哪天来着",
+  "🪶 慢慢来，比较快",
+  "✨ 今天也是认真生活的一天",
+  "⏳ DDL 是第一生产力，但我们还是早点开始吧 (￣▽￣)",
+];
+
+function pickHeroTip() {
+  const el = $("#hero-sub");
+  if (!el) return;
+  let t = HERO_TIPS[Math.floor(Math.random() * HERO_TIPS.length)];
+  if (HERO_TIPS.length > 1 && el.textContent === t) {
+    t = HERO_TIPS[(HERO_TIPS.indexOf(t) + 1) % HERO_TIPS.length];
+  }
+  el.textContent = t;
+}
+
+function sendPrompt(text) {
+  $("#ask-input").value = text;
   $("#btn-plan").click();
+}
+
+function heroNextTask() {
+  const open = state.tasks.filter((t) => t.status !== "DONE");
+  if (!open.length) return null;
+  const withDue = open.filter((t) => t.dueAt);
+  const pool = (withDue.length ? withDue : open).slice();
+  pool.sort((a, b) => new Date(a.dueAt || "9999-12-31").getTime() - new Date(b.dueAt || "9999-12-31").getTime());
+  return pool[0];
+}
+
+function renderHeroNext() {
+  const sub = $("#hero-next-sub");
+  if (!sub) return;
+  const t = heroNextTask();
+  state._nextTask = t;
+  if (!t) {
+    sub.textContent = "没有待办作业，去加一条吧";
+  } else {
+    sub.textContent = `先做「${t.title}」${t.dueAt ? " · " + dueLabel(t.dueAt) : ""}`;
+  }
+}
+
+function openPickCard() {
+  const card = $("#pick-card");
+  if (!card) return;
+  const open = state.tasks.filter((t) => t.status !== "DONE");
+  if (!open.length) {
+    toast("没有待办作业，先去加一条吧 🎲");
+    return;
+  }
+  const t = open[Math.floor(Math.random() * open.length)];
+  card.innerHTML = `
+    <button class="pick-close" data-pick="close" title="关闭">✕</button>
+    <div class="pick-head">🎲 命运选中了</div>
+    <div class="pick-title">${esc(t.title)}</div>
+    <div class="pick-meta">${esc(courseName(t.courseId))}${t.dueAt ? " · " + esc(dueLabel(t.dueAt)) : " · 未设置截止"}</div>
+    <div class="pick-actions">
+      <button class="btn primary small" data-pick="start">现在开始</button>
+      <button class="btn small" data-pick="tonight">排到今晚</button>
+      <button class="btn ghost small" data-pick="again">再抽一次</button>
+    </div>`;
+  card.classList.remove("hidden");
+  card.querySelectorAll("[data-pick]").forEach((b) => {
+    b.onclick = () => {
+      const act = b.dataset.pick;
+      if (act === "again") { openPickCard(); return; }
+      card.classList.add("hidden");
+      if (act === "close") return;
+      if (act === "start") sendPrompt(`把「${t.title}」标为进行中`);
+      else sendPrompt(`把「${t.title}」排到今晚 19:00-21:00`);
+    };
+  });
+}
+
+async function renderResume() {
+  const wrap = $("#resume-wrap");
+  if (!wrap) return;
+  const run = (state.runs || []).find((r) => r.status === "AWAITING_CONFIRM");
+  if (!run) {
+    wrap.classList.remove("show");
+    state._resume = null;
+    return;
+  }
+  let detail;
+  try {
+    detail = await api(`/api/runs/${run.id}`);
+  } catch {
+    wrap.classList.remove("show");
+    return;
+  }
+  const awaiting = detail.steps.find((s) => s.status === "AWAITING_CONFIRM");
+  state._resume = { runId: run.id };
+  $("#resume-pill").textContent = awaiting ? "⏳ 有 1 个计划在等你确认" : "⏳ 有 1 个计划没执行";
+  $("#resume-text").textContent =
+    `「${run.input}」\n` +
+    (awaiting
+      ? `停在第 ${awaiting.idx} 步 · ${toolCn(awaiting.tool)} · 等待你确认`
+      : "计划已生成，还没点执行");
+  wrap.classList.add("show");
+}
+
+(function initResumeHover() {
+  const wrap = $("#resume-wrap"), card = $("#resume-card");
+  if (!wrap || !card) return;
+  wrap.addEventListener("mouseenter", () => {
+    card.classList.add("open");
+    const r = wrap.getBoundingClientRect();
+    const cr = card.getBoundingClientRect();
+    let left = Math.min(Math.max(8, r.right - cr.width), window.innerWidth - cr.width - 8);
+    let top = r.bottom + 6;
+    if (top + cr.height > window.innerHeight - 8) top = Math.max(8, r.top - cr.height - 6);
+    card.style.left = left + "px";
+    card.style.top = top + "px";
+  });
+  wrap.addEventListener("mouseleave", () => card.classList.remove("open"));
+})();
+
+$("#hero-report").onclick = () => {
+  sendPrompt("生成一份本周的学习周报");
 };
+$("#hero-next").onclick = () => {
+  const t = state._nextTask;
+  if (t) {
+    sendPrompt(`把「${t.title}」排进这周的日程`);
+    return;
+  }
+  switchView("tasks");
+};
+$("#hero-rand").onclick = openPickCard;
+$("#hero-sub").onclick = pickHeroTip;
+$("#btn-resume-go").onclick = async () => {
+  const r = state._resume;
+  if (!r) return;
+  try {
+    const detail = await api(`/api/runs/${r.runId}`);
+    const awaiting = detail.steps.find((s) => s.status === "AWAITING_CONFIRM");
+    if (!awaiting && ["DONE", "ABORTED", "REVERTED", "PARTIAL"].includes(detail.status)) {
+      toast("这个计划已经结束了");
+      await loadAll();
+      return;
+    }
+    if (awaiting) {
+      renderRun({
+        runId: detail.id,
+        status: detail.status,
+        done: detail.steps.filter((s) => s.status === "DONE").length,
+        failed: detail.steps.filter((s) => s.status === "FAILED").length,
+        error: null,
+        awaiting: {
+          stepId: awaiting.id,
+          idx: awaiting.idx,
+          tool: awaiting.tool,
+          args: awaiting.args,
+          reason: awaiting.reason || "",
+        },
+        steps: detail.steps,
+      });
+      toast("已定位到等你确认的那一步");
+      const card = $("#run-card");
+      if (card) card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    } else {
+      const res = await api(`/api/runs/${r.runId}/execute`, { method: "POST" });
+      renderRun(res);
+      toast("继续执行上次的计划");
+    }
+  } catch (e) {
+    toast(e.message, true);
+  }
+};
+$("#btn-resume-drop").onclick = async () => {
+  const r = state._resume;
+  if (!r) return;
+  try {
+    await api(`/api/runs/${r.runId}/abort`, { method: "POST" });
+    toast("已放弃上次的计划");
+    $("#resume-wrap").classList.remove("show");
+    await loadAll();
+  } catch (e) {
+    toast(e.message, true);
+  }
+};
+
+/* ---------------- 启动 ---------------- */
+(function initHeroTip() { pickHeroTip(); })();
 
 $$(".pchip").forEach((b) => {
   b.onclick = () => {
