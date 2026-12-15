@@ -64,7 +64,20 @@ function fmt(iso) {
   if (!iso) return "—";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return `${d.getMonth() + 1}/${d.getDate()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+// 只需要日期时（报告区间、生成日期等）用这个：2026年12月14日
+function fmtDateCn(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+}
+
+// 旧报告正文里可能还有 ISO 时间串，展示时也转成年月日
+function humanizeReportText(text) {
+  return String(text ?? "").replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})/g, (m) => fmtDateCn(m));
 }
 
 // 把模型返回的 usage 翻成一行人话
@@ -92,10 +105,10 @@ function dueLabel(iso) {
   const day1 = new Date(d.getFullYear(), d.getMonth(), d.getDate());
   const diff = Math.round((day1 - day0) / 86400000);
   const hm = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-  if (diff < 0) return `已过期 ${d.getMonth() + 1}/${d.getDate()} ${hm}`;
+  if (diff < 0) return `已过期 ${fmt(d)}`;
   if (diff === 0) return `今天 ${hm}`;
   if (diff === 1) return `明天 ${hm}`;
-  return `${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
+  return fmt(d);
 }
 
 const weekday = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
@@ -164,7 +177,7 @@ function renderKpi() {
 
 function renderFocus() {
   const now = new Date();
-  $("#focus-date").textContent = `${now.getMonth() + 1}月${now.getDate()}日 ${weekday[now.getDay()]}`;
+  $("#focus-date").textContent = `${fmtDateCn(now)} ${weekday[now.getDay()]}`;
   const day0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 
   // 今天要交的作业
@@ -238,7 +251,7 @@ function renderFocus() {
 
 function renderOverview() {
   const now = new Date();
-  $("#today-line").textContent = `TODAY · ${now.getMonth() + 1}月${now.getDate()}日 ${weekday[now.getDay()]}`;
+  $("#today-line").textContent = `TODAY · ${fmtDateCn(now)} ${weekday[now.getDay()]}`;
   const h = now.getHours();
   $("#greet").textContent = h < 6 ? "夜深了，同学。" : h < 12 ? "同学，上午好。" : h < 18 ? "同学，下午好。" : "同学，晚上好。";
   $("#tip-mats").textContent = state.materials.length;
@@ -283,7 +296,7 @@ function renderOverview() {
       const e = new Date(s.endAt);
       const t = state.tasks.find((x) => x.id === s.taskId);
       return `<li class="slot-item">
-        <span class="slot-date">${d.getMonth() + 1}/${d.getDate()}</span>
+        <span class="slot-date">${fmtDateCn(d)}</span>
         <div class="due-main">
           <div class="slot-title">${esc(s.title || (t ? t.title : "日程"))}</div>
           <div class="slot-time">${pad2(d.getHours())}:${pad2(d.getMinutes())}–${pad2(e.getHours())}:${pad2(e.getMinutes())}${t ? " · " + esc(t.title) : ""}</div>
@@ -573,7 +586,7 @@ function renderSlots() {
       const t = state.tasks.find((x) => x.id === s.taskId);
       const dateTxt = Number.isNaN(d.getTime())
         ? esc(s.startAt)
-        : `${d.getMonth() + 1}月${d.getDate()}日 ${weekday[d.getDay()]}`;
+        : `${fmtDateCn(d)} ${weekday[d.getDay()]}`;
       const timeTxt = Number.isNaN(d.getTime()) ? "" : `${pad2(d.getHours())}:${pad2(d.getMinutes())}–${pad2(e.getHours())}:${pad2(e.getMinutes())}`;
       return `
       <li class="slot-card">
@@ -692,7 +705,7 @@ function renderWeekGrid(week) {
   if (label) {
     const a = days[0];
     const b = days[6];
-    label.textContent = `${a.getMonth() + 1}月${a.getDate()}日 – ${b.getMonth() + 1}月${b.getDate()}日${offset === 0 ? "（本周）" : ""}`;
+    label.textContent = `${fmtDateCn(a)} – ${fmtDateCn(b)}${offset === 0 ? "（本周）" : ""}`;
   }
 }
 
@@ -706,18 +719,18 @@ function renderReports() {
     <li class="report-card" data-id="${r.id}">
       <div class="ttop">
         <span class="report-title">${r.kind === "review" ? "复习清单" : "学习周报"}</span>
-        <span class="tag blue">区间 ${esc(fmt(r.fromAt))} ~ ${esc(fmt(r.toAt))}</span>
+        <span class="tag blue">区间 ${esc(fmtDateCn(r.fromAt))} ~ ${esc(fmtDateCn(r.toAt))}</span>
       </div>
-      <div class="tmeta"><span>生成于 ${fmt(r.createdAt)}</span></div>
-      <p class="report-preview">${esc(String(r.content || "").slice(0, 120))}</p>
+      <div class="tmeta"><span>生成于 ${fmtDateCn(r.createdAt)}</span></div>
+      <p class="report-preview">${esc(humanizeReportText(r.content).slice(0, 120))}</p>
     </li>`).join("");
   ul.querySelectorAll("li").forEach((li) => {
     li.onclick = () => {
       const r = state.reports.find((x) => x.id === li.dataset.id);
       if (!r) return;
       $("#report-detail").classList.remove("hidden");
-      $("#report-title").textContent = `${r.kind === "review" ? "复习清单" : "学习周报"}（${fmt(r.fromAt)} ~ ${fmt(r.toAt)}）`;
-      $("#report-content").textContent = r.content || "（无内容）";
+      $("#report-title").textContent = `${r.kind === "review" ? "复习清单" : "学习周报"}（${fmtDateCn(r.fromAt)} ~ ${fmtDateCn(r.toAt)}）`;
+      $("#report-content").textContent = humanizeReportText(r.content) || "（无内容）";
       $("#report-detail").scrollIntoView({ behavior: "smooth", block: "nearest" });
     };
   });
@@ -1196,7 +1209,7 @@ function stepResultCn(tool, result) {
       if (s && s.startAt && s.endAt) {
         const a = new Date(s.startAt);
         const b = new Date(s.endAt);
-        return `已安排 ${a.getMonth() + 1}月${a.getDate()}日 ${pad2(a.getHours())}:${pad2(a.getMinutes())}–${pad2(b.getHours())}:${pad2(b.getMinutes())}`;
+        return `已安排 ${fmt(s.startAt)}–${pad2(b.getHours())}:${pad2(b.getMinutes())}`;
       }
       return "已安排日程";
     }

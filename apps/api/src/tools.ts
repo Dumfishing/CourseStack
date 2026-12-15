@@ -385,13 +385,20 @@ const impls: Record<ToolName, (args: any) => Promise<any>> = {
       : rows;
     const pending = scoped.filter((t) => t.status !== "DONE");
 
+    const dateCn = (iso?: string | null) => {
+      if (!iso) return "";
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return iso;
+      return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+    };
+
     const lines = [
       `# ${a.kind === "review" ? "复习清单" : "周报"}`,
-      `区间：${a.from} ~ ${a.to}`,
+      `区间：${dateCn(a.from)} ~ ${dateCn(a.to)}`,
       `共 ${scoped.length} 条作业，未完成 ${pending.length} 条`,
       "",
       ...pending.map(
-        (t) => `- [${t.priority === 1 ? "高" : t.priority === 2 ? "中" : "低"}] ${t.title}${t.dueAt ? `（截止 ${t.dueAt}）` : ""}`,
+        (t) => `- [${t.priority === 1 ? "高" : t.priority === 2 ? "中" : "低"}] ${t.title}${t.dueAt ? `（截止 ${dateCn(t.dueAt)}）` : ""}`,
       ),
     ];
 
