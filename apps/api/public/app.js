@@ -287,13 +287,28 @@ function renderOverview() {
 /* ---------------- 渲染：课程筛选 ---------------- */
 
 function renderCourseFilters() {
-  const build = (id) => {
+  const build = (id, withAdd = false) => {
     const el = $("#" + id);
     if (!el) return;
     el.innerHTML =
       `<button class="cchip ${state.activeCourse ? "" : "active"}" data-course="">全部课程</button>` +
-      state.courses.map((c) => `<button class="cchip ${state.activeCourse === c.id ? "active" : ""}" data-course="${c.id}"><span class="cdot" style="background:${esc(c.color || "#2F6BFF")}"></span>${esc(c.name)}</button>`).join("");
+      state.courses.map((c) => `<button class="cchip ${state.activeCourse === c.id ? "active" : ""}" data-course="${c.id}"><span class="cdot" style="background:${esc(c.color || "#2F6BFF")}"></span>${esc(c.name)}</button>`).join("") +
+      (withAdd ? `<button class="cchip" data-add-course="1">＋ 新增课程</button>` : "");
     el.querySelectorAll(".cchip").forEach((b) => {
+      if (b.dataset.addCourse) {
+        b.onclick = async () => {
+          const name = (window.prompt("新课程名称，例如：操作系统") || "").trim();
+          if (!name) return;
+          try {
+            await api("/api/tools/add_course", { method: "POST", body: JSON.stringify({ name }) });
+            toast(`已新增课程「${name}」`);
+            await loadAll();
+          } catch (e) {
+            toast(e.message, true);
+          }
+        };
+        return;
+      }
       b.onclick = () => {
         state.activeCourse = b.dataset.course || null;
         renderCourseFilters();
@@ -303,7 +318,7 @@ function renderCourseFilters() {
     });
   };
   build("task-course-chips");
-  build("mat-course-chips");
+  build("mat-course-chips", true);
 }
 
 /* ---------------- 渲染：作业 ---------------- */
@@ -422,6 +437,35 @@ async function showMaterial(id) {
     $("#mat-content").textContent = m.content || "（无正文）";
     setDetailTab("content");
     $("#ask-answer").classList.add("hidden");
+
+    // 手动修改所属课程
+    const sel = $("#mat-course-sel");
+    sel.innerHTML = state.courses
+      .map((c) => `<option value="${c.id}">${esc(c.name)}</option>`)
+      .join("");
+    sel.value = m.courseId;
+    $("#btn-mat-move").onclick = async () => {
+      const target = sel.value;
+      if (!target || target === m.courseId) {
+        toast("请选择另一门课程");
+        return;
+      }
+      const btn = $("#btn-mat-move");
+      btn.disabled = true;
+      try {
+        await api("/api/tools/move_material", {
+          method: "POST",
+          body: JSON.stringify({ materialId: m.id, courseId: target }),
+        });
+        toast(`已移到「${courseName(target)}」`);
+        await loadAll();
+        await showMaterial(m.id);
+      } catch (e) {
+        toast(e.message, true);
+        btn.disabled = false;
+      }
+    };
+
     renderMaterials();
 
     try {
