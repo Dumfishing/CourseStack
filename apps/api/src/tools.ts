@@ -20,13 +20,13 @@ async function getMaterial(id: string) {
     );
   }
   const [m] = await db.select().from(materials).where(eq(materials.id, id));
-  if (!m) throw new ToolError("NOT_FOUND", `资料 ${id} 不存在`);
+  if (!m) throw new ToolError("NOT_FOUND", "找不到这份资料", "可能已经被删掉了，刷新看看");
   return m;
 }
 
 async function assertCourse(courseId: string) {
   const [c] = await db.select().from(courses).where(eq(courses.id, courseId));
-  if (!c) throw new ToolError("NOT_FOUND", `课程 ${courseId} 不存在`, courseId);
+  if (!c) throw new ToolError("NOT_FOUND", "找不到这门课程", "");
   return c;
 }
 
@@ -40,7 +40,7 @@ async function assertTask(taskId: string) {
     );
   }
   const [t] = await db.select().from(tasks).where(eq(tasks.id, taskId));
-  if (!t) throw new ToolError("NOT_FOUND", `作业 ${taskId} 不存在`, taskId);
+  if (!t) throw new ToolError("NOT_FOUND", "找不到这条作业", "");
   return t;
 }
 
@@ -113,17 +113,17 @@ async function snapshot(tool: ToolName, args: any): Promise<any | null> {
     }
     case "update_schedule_slot": {
       const [s] = await db.select().from(scheduleSlots).where(eq(scheduleSlots.id, args.slotId));
-      if (!s) throw new ToolError("NOT_FOUND", `日程 ${args.slotId} 不存在`, args.slotId);
+      if (!s) throw new ToolError("NOT_FOUND", "找不到这个日程", "");
       return { id: s.id, startAt: s.startAt, endAt: s.endAt, title: s.title };
     }
     case "delete_schedule_slot": {
       const [s] = await db.select().from(scheduleSlots).where(eq(scheduleSlots.id, args.slotId));
-      if (!s) throw new ToolError("NOT_FOUND", `日程 ${args.slotId} 不存在`, args.slotId);
+      if (!s) throw new ToolError("NOT_FOUND", "找不到这个日程", "");
       return { ...s };
     }
     case "delete_report": {
       const [r] = await db.select().from(reports).where(eq(reports.id, args.reportId));
-      if (!r) throw new ToolError("NOT_FOUND", `报告 ${args.reportId} 不存在`, args.reportId);
+      if (!r) throw new ToolError("NOT_FOUND", "找不到这份报告", "");
       return { ...r };
     }
     default:
@@ -154,7 +154,7 @@ const impls: Record<ToolName, (args: any) => Promise<any>> = {
 
   rename_course: async (a) => {
     const [c] = await db.select().from(courses).where(eq(courses.id, a.courseId));
-    if (!c) throw new ToolError("NOT_FOUND", `课程 ${a.courseId} 不存在`, a.courseId);
+    if (!c) throw new ToolError("NOT_FOUND", "找不到这门课程", "");
     const name = String(a.name ?? "").trim();
     if (!name) throw new ToolError("INVALID_PARAM", "课程名不能为空", "");
     const all = await db.select().from(courses);
@@ -167,7 +167,7 @@ const impls: Record<ToolName, (args: any) => Promise<any>> = {
 
   delete_course: async (a) => {
     const [c] = await db.select().from(courses).where(eq(courses.id, a.courseId));
-    if (!c) throw new ToolError("NOT_FOUND", `课程 ${a.courseId} 不存在`, a.courseId);
+    if (!c) throw new ToolError("NOT_FOUND", "找不到这门课程", "");
     const usedM = (await db.select().from(materials)).some((m) => m.courseId === c.id);
     const usedT = (await db.select().from(tasks)).some((t) => t.courseId === c.id);
     if (usedM || usedT) {
@@ -353,7 +353,7 @@ const impls: Record<ToolName, (args: any) => Promise<any>> = {
 
   update_schedule_slot: async (a) => {
     const [s] = await db.select().from(scheduleSlots).where(eq(scheduleSlots.id, a.slotId));
-    if (!s) throw new ToolError("NOT_FOUND", `日程 ${a.slotId} 不存在`, a.slotId);
+    if (!s) throw new ToolError("NOT_FOUND", "找不到这个日程", "");
     const startAt = a.startAt ?? s.startAt;
     const endAt = a.endAt ?? s.endAt;
     if (endAt <= startAt) throw new ToolError("INVALID_PARAM", "结束时间必须晚于开始时间", "");
@@ -367,7 +367,7 @@ const impls: Record<ToolName, (args: any) => Promise<any>> = {
 
   delete_schedule_slot: async (a) => {
     const [s] = await db.select().from(scheduleSlots).where(eq(scheduleSlots.id, a.slotId));
-    if (!s) throw new ToolError("NOT_FOUND", `日程 ${a.slotId} 不存在`, a.slotId);
+    if (!s) throw new ToolError("NOT_FOUND", "找不到这个日程", "");
     await db.delete(scheduleSlots).where(eq(scheduleSlots.id, s.id));
     return { slotId: s.id };
   },
@@ -418,7 +418,7 @@ const impls: Record<ToolName, (args: any) => Promise<any>> = {
 
   delete_report: async (a) => {
     const [r] = await db.select().from(reports).where(eq(reports.id, a.reportId));
-    if (!r) throw new ToolError("NOT_FOUND", `报告 ${a.reportId} 不存在`, a.reportId);
+    if (!r) throw new ToolError("NOT_FOUND", "找不到这份报告", "");
     await db.delete(reports).where(eq(reports.id, r.id));
     return { reportId: r.id };
   },
@@ -459,11 +459,8 @@ export async function runTool(name: ToolName, rawArgs: unknown) {
 
   const parsed = def.args.safeParse(rawArgs ?? {});
   if (!parsed.success) {
-    throw new ToolError(
-      "INVALID_PARAM",
-      "参数不合法",
-      parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "),
-    );
+    console.error("[tool validation]", name, parsed.error.issues);
+    throw new ToolError("INVALID_PARAM", "参数写法不太对", "检查后重试，或者换个说法再让 AI 试一次");
   }
 
   const args = parsed.data as any;
@@ -491,9 +488,9 @@ export async function runTool(name: ToolName, rawArgs: unknown) {
 
 export async function revert(opId: string) {
   const [op] = await db.select().from(operations).where(eq(operations.id, opId));
-  if (!op) throw new ToolError("NOT_FOUND", "操作记录不存在", opId);
-  if (!op.revertible) throw new ToolError("CONFLICT", "该操作不可撤销", op.tool);
-  if (op.revertedAt) throw new ToolError("CONFLICT", "这条已经撤销过了", op.revertedAt);
+  if (!op) throw new ToolError("NOT_FOUND", "找不到这条操作记录", "");
+  if (!op.revertible) throw new ToolError("CONFLICT", "这一步不支持撤销", "");
+  if (op.revertedAt) throw new ToolError("CONFLICT", "这条已经撤销过了", "");
 
   const before = op.before ? JSON.parse(op.before) : null;
   const after = op.after ? JSON.parse(op.after) : null;
@@ -504,7 +501,7 @@ export async function revert(opId: string) {
       const [usedM] = await db.select().from(materials).where(eq(materials.courseId, cid)).limit(1);
       const [usedT] = await db.select().from(tasks).where(eq(tasks.courseId, cid)).limit(1);
       if (usedM || usedT) {
-        throw new ToolError("CONFLICT", "该课程下已有资料或作业，不能撤销新增课程", cid);
+        throw new ToolError("CONFLICT", "课程下已经有资料或作业了，先清掉再撤销", "");
       }
       await db.delete(courses).where(eq(courses.id, cid));
       break;
@@ -571,7 +568,7 @@ export async function revert(opId: string) {
       await db.insert(reports).values(before);
       break;
     default:
-      throw new ToolError("CONFLICT", "该工具不支持撤销", op.tool);
+      throw new ToolError("CONFLICT", "这一步不支持撤销", "");
   }
 
   await db

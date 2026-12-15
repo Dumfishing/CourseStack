@@ -19,6 +19,43 @@ app.use(express.static(path.join(process.cwd(), "public")));
 const fail = (res: any, status: number, code: string, message: string, hint = "") =>
   res.status(status).json({ ok: false, error: { code, message, hint } });
 
+/** 把模型 SDK 的英文报错翻成用户能看懂的话 */
+function friendlyLlmMessage(e: unknown): { message: string; hint: string } {
+  const raw = e instanceof Error ? e.message : String(e);
+  if (/missing credentials|api ?key|unauthorized|invalid.*key|401|403/i.test(raw)) {
+    return { message: "还没有配置模型密钥", hint: "在后端 .env 里填写 LLM_API_KEY 后重启服务" };
+  }
+  if (/timeout|etimedout|aborted/i.test(raw)) {
+    return { message: "模型响应超时", hint: "稍后再试一次" };
+  }
+  if (/fetch failed|econnrefused|enotfound|eai_again|socket|network/i.test(raw)) {
+    return { message: "连不上模型服务", hint: "检查网络，或 .env 里的 LLM_BASE_URL" };
+  }
+  if (/计划格式不合法|模型没有返回合法 ?JSON|模型多次返回不合格计划|模型编造了不存在的工具|参数不合法/.test(raw)) {
+    return { message: "AI 这次生成的计划不太对", hint: "换个说法再试一次，或把要求写得更具体一点" };
+  }
+  if (/[\u4e00-\u9fa5]/.test(raw)) {
+    // 已经是我们自己的中文提示（比如计划格式不合法），保留原文
+    return { message: raw.slice(0, 160), hint: "可以换个说法再试一次" };
+  }
+  return { message: "模型调用失败", hint: "稍后再试；若一直失败，检查 .env 里的模型配置" };
+}
+
+/** 扫描目录时的常见错误翻译 */
+function friendlyScanMessage(e: unknown): { message: string; hint: string } {
+  const raw = e instanceof Error ? e.message : String(e);
+  if (/ENOENT|no such file|not exist/i.test(raw)) {
+    return { message: "找不到这个文件夹", hint: "检查路径是否写对，或换一个文件夹" };
+  }
+  if (/EACCES|EPERM|permission/i.test(raw)) {
+    return { message: "没有权限读取这个文件夹", hint: "换一个文件夹，或以管理员身份运行" };
+  }
+  if (/ENOTDIR/i.test(raw)) {
+    return { message: "路径不是文件夹", hint: "填一个文件夹路径，而不是某个文件" };
+  }
+  return { message: "这个文件夹扫描失败了", hint: "确认路径存在，里面是 PDF / Word / PPT / TXT 文件" };
+}
+
 app.get("/", (_req, res) => {
   res.type("html").send(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <title>课栈</title></head><body style="font-family:system-ui;padding:40px;line-height:1.9">
@@ -67,7 +104,7 @@ app.get("/api/materials", async (req, res) => {
 // ===== 单份资料正文 =====
 app.get("/api/materials/:id", async (req, res) => {
   const [m] = await db.select().from(materials).where(eq(materials.id, req.params.id));
-  if (!m) return fail(res, 404, "NOT_FOUND", "资料不存在", req.params.id);
+  if (!m) return fail(res, 404, "NOT_FOUND", "资料不存在", "");
   res.json({ ok: true, data: m });
 });
 
@@ -140,12 +177,13 @@ app.get("/api/reports", async (_req, res) => {
 // ===== 资料内问答（带引用）=====
 app.post("/api/ask", async (req, res) => {
   const question = String(req.body?.question ?? "").trim();
-  if (!question) return fail(res, 400, "INVALID_PARAM", "question 不能为空");
+  if (!question) return fail(res, 400, "INVALID_PARAM", "先输入要问的问题");
   const materialId = typeof req.body?.materialId === "string" ? req.body.materialId : undefined;
   try {
     res.json({ ok: true, data: await askMaterial(question, materialId) });
   } catch (e) {
-    fail(res, 502, "TOOL_FAILED", "资料问答失败", String((e as Error).message).slice(0, 200));
+    const f = friendlyLlmMessage(e);
+    fail(res, 502, "LLM_UNAVAILABLE", `资料问答暂时不可用：${f.message}`, f.hint);
   }
 });
 
@@ -157,14 +195,11 @@ app.get("/api/tasks", async (_req, res) => {
 app.post("/api/tasks", async (req, res) => {
   const parsed = CreateTaskInput.safeParse(req.body);
   if (!parsed.success) {
-    return fail(res, 400, "INVALID_PARAM", "参数不合法",
-      parsed.error.issues
-        .map((i: { path: PropertyKey[]; message: string }) => `${i.path.join(".")}: ${i.message}`)
-        .join("; "));
+    return fail(res, 400, "INVALID_PARAM", "填写的内容不合法", "检查课程、标题、截止时间、优先级是否填写正确");
   }
   // 工具层 create_task 会校验课程存在，这个手动接口也要对齐，避免脏数据
   const [course] = await db.select().from(courses).where(eq(courses.id, parsed.data.courseId));
-  if (!course) return fail(res, 404, "NOT_FOUND", "课程不存在", parsed.data.courseId);
+  if (!course) return fail(res, 404, "NOT_FOUND", "课程不存在", "");
 
   const id = crypto.randomUUID();
   await db.insert(tasks).values({
@@ -184,12 +219,13 @@ app.post("/api/tasks", async (req, res) => {
 // ===== 目录扫描（开发态与打包版共用，不依赖 node:sqlite）=====
 app.post("/api/scan", async (req, res) => {
   const root = String(req.body?.root ?? "").trim();
-  if (!root) return fail(res, 400, "INVALID_PARAM", "root 不能为空");
+  if (!root) return fail(res, 400, "INVALID_PARAM", "先填写要扫描的文件夹路径");
   const courseId = typeof req.body?.courseId === "string" && req.body.courseId ? req.body.courseId : undefined;
   try {
     res.json({ ok: true, data: await scanDir(root, { courseId }) });
   } catch (e) {
-    fail(res, 400, "SCAN_FAILED", "扫描失败", String((e as Error).message).slice(0, 200));
+    const f = friendlyScanMessage(e);
+    fail(res, 400, "SCAN_FAILED", f.message, f.hint);
   }
 });
 
@@ -235,22 +271,24 @@ app.post("/api/operations/:id/revert", async (req, res) => {
 // ===== 单步执行（保留） =====
 app.post("/api/agent/ask", async (req, res) => {
   const text = String(req.body?.text ?? "").trim();
-  if (!text) return fail(res, 400, "INVALID_PARAM", "text 不能为空");
+  if (!text) return fail(res, 400, "INVALID_PARAM", "先说一句话");
   try {
     res.json({ ok: true, data: await askAgent(text) });
   } catch (e) {
-    fail(res, 502, "TOOL_FAILED", "模型调用失败", String((e as Error).message).slice(0, 200));
+    const f = friendlyLlmMessage(e);
+    fail(res, 502, "LLM_UNAVAILABLE", `模型调用暂时不可用：${f.message}`, f.hint);
   }
 });
 
 // ===== 多步计划：只出计划，不执行 =====
 app.post("/api/agent/plan", async (req, res) => {
   const text = String(req.body?.text ?? "").trim();
-  if (!text) return fail(res, 400, "INVALID_PARAM", "text 不能为空");
+  if (!text) return fail(res, 400, "INVALID_PARAM", "先说一句话");
   try {
     res.json({ ok: true, data: await makePlan(text) });
   } catch (e) {
-    fail(res, 502, "TOOL_FAILED", "计划生成失败", String((e as Error).message).slice(0, 300));
+    const f = friendlyLlmMessage(e);
+    fail(res, 502, "LLM_UNAVAILABLE", `计划生成暂时不可用：${f.message}`, f.hint);
   }
 });
 
@@ -258,7 +296,7 @@ app.post("/api/agent/plan", async (req, res) => {
 app.post("/api/runs", async (req, res) => {
   const plan = req.body?.plan;
   const input = String(req.body?.input ?? "");
-  if (!plan?.steps?.length) return fail(res, 400, "INVALID_PARAM", "plan.steps 不能为空", "先调用 /api/agent/plan");
+  if (!plan?.steps?.length) return fail(res, 400, "INVALID_PARAM", "计划内容是空的", "先让 AI 生成一份计划再试");
 
   const runId = crypto.randomUUID();
   const now = new Date().toISOString();
@@ -503,13 +541,13 @@ async function executeRun(runId: string): Promise<ExecResult | null> {
 app.post("/api/runs/:id/execute", async (req, res) => {
   const runId = req.params.id;
   const [run] = await db.select().from(runs).where(eq(runs.id, runId));
-  if (!run) return fail(res, 404, "NOT_FOUND", "计划不存在", runId);
+  if (!run) return fail(res, 404, "NOT_FOUND", "计划不存在", "");
   if (run.status !== "AWAITING_CONFIRM" && run.status !== "RUNNING") {
-    return fail(res, 409, "CONFLICT", `当前状态 ${run.status} 不允许执行`, "只能执行待确认或执行中的计划");
+    return fail(res, 409, "CONFLICT", "这个计划现在不能执行", "刷新页面看看最新状态");
   }
 
   const result = await executeRun(runId);
-  if (!result) return fail(res, 404, "NOT_FOUND", "计划不存在", runId);
+  if (!result) return fail(res, 404, "NOT_FOUND", "计划不存在", "");
   res.json({ ok: true, data: result });
 });
 
@@ -517,15 +555,15 @@ app.post("/api/runs/:id/execute", async (req, res) => {
 app.post("/api/runs/:id/steps/:stepId/confirm", async (req, res) => {
   const { id: runId, stepId } = req.params;
   const [st] = await db.select().from(steps).where(eq(steps.id, stepId));
-  if (!st || st.runId !== runId) return fail(res, 404, "NOT_FOUND", "步骤不存在", stepId);
+  if (!st || st.runId !== runId) return fail(res, 404, "NOT_FOUND", "步骤不存在", "");
   if (st.status !== "AWAITING_CONFIRM") {
-    return fail(res, 409, "CONFLICT", `该步骤当前状态为 ${st.status}，无需确认`, "只有 AWAITING_CONFIRM 可以确认");
+    return fail(res, 409, "CONFLICT", "这一步现在不用确认", "可能已经处理过了，刷新看看最新进度");
   }
 
   await db.update(steps).set({ status: "CONFIRMED" }).where(eq(steps.id, stepId));
 
   const result = await executeRun(runId);
-  if (!result) return fail(res, 404, "NOT_FOUND", "计划不存在", runId);
+  if (!result) return fail(res, 404, "NOT_FOUND", "计划不存在", "");
   res.json({ ok: true, data: result });
 });
 
@@ -533,9 +571,9 @@ app.post("/api/runs/:id/steps/:stepId/confirm", async (req, res) => {
 app.post("/api/runs/:id/steps/:stepId/skip", async (req, res) => {
   const { id: runId, stepId } = req.params;
   const [st] = await db.select().from(steps).where(eq(steps.id, stepId));
-  if (!st || st.runId !== runId) return fail(res, 404, "NOT_FOUND", "步骤不存在", stepId);
+  if (!st || st.runId !== runId) return fail(res, 404, "NOT_FOUND", "步骤不存在", "");
   if (st.status !== "AWAITING_CONFIRM") {
-    return fail(res, 409, "CONFLICT", `该步骤当前状态为 ${st.status}，无法跳过`, "只有 AWAITING_CONFIRM 可以跳过");
+    return fail(res, 409, "CONFLICT", "这一步现在不能跳过", "可能已经处理过了，刷新看看最新进度");
   }
 
   await db
@@ -544,7 +582,7 @@ app.post("/api/runs/:id/steps/:stepId/skip", async (req, res) => {
     .where(eq(steps.id, stepId));
 
   const result = await executeRun(runId);
-  if (!result) return fail(res, 404, "NOT_FOUND", "计划不存在", runId);
+  if (!result) return fail(res, 404, "NOT_FOUND", "计划不存在", "");
   res.json({ ok: true, data: result });
 });
 
@@ -612,9 +650,9 @@ app.post("/api/runs/:id/undo", async (req, res) => {
 app.post("/api/runs/:id/abort", async (req, res) => {
   const runId = req.params.id;
   const [run] = await db.select().from(runs).where(eq(runs.id, runId));
-  if (!run) return fail(res, 404, "NOT_FOUND", "计划不存在", runId);
+  if (!run) return fail(res, 404, "NOT_FOUND", "计划不存在", "");
   if (["DONE", "PARTIAL", "REVERTED", "ABORTED"].includes(run.status)) {
-    return fail(res, 409, "CONFLICT", `当前状态 ${run.status} 不能中止`, "只能中止未结束的计划");
+    return fail(res, 409, "CONFLICT", "这个计划已经结束，不用再中止");
   }
 
   // 等待确认的步骤重置为待执行，避免「整轮已中止却还有步骤等确认」的矛盾状态
@@ -643,7 +681,7 @@ app.get("/api/runs", async (_req, res) => {
 // ===== 计划详情 =====
 app.get("/api/runs/:id", async (req, res) => {
   const [run] = await db.select().from(runs).where(eq(runs.id, req.params.id));
-  if (!run) return fail(res, 404, "NOT_FOUND", "计划不存在", req.params.id);
+  if (!run) return fail(res, 404, "NOT_FOUND", "计划不存在", "");
   const rows = await db.select().from(steps).where(eq(steps.runId, req.params.id)).orderBy(asc(steps.idx));
   res.json({
     ok: true,
@@ -673,14 +711,11 @@ app.delete("/api/tasks/:id", async (req, res) => {
 app.patch("/api/tasks/:id", async (req, res) => {
   const parsed = PatchTaskInput.safeParse(req.body);
   if (!parsed.success) {
-    return fail(res, 400, "INVALID_PARAM", "参数不合法",
-      parsed.error.issues
-        .map((i: { path: PropertyKey[]; message: string }) => `${i.path.join(".")}: ${i.message}`)
-        .join("; "));
+    return fail(res, 400, "INVALID_PARAM", "填写的内容不合法", "检查课程、标题、截止时间、优先级是否填写正确");
   }
   await db.update(tasks).set(parsed.data).where(eq(tasks.id, req.params.id));
   const [row] = await db.select().from(tasks).where(eq(tasks.id, req.params.id));
-  if (!row) return fail(res, 404, "NOT_FOUND", "作业不存在", req.params.id);
+  if (!row) return fail(res, 404, "NOT_FOUND", "作业不存在", "");
   res.json({ ok: true, data: row });
 });
 

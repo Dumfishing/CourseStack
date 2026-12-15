@@ -33,14 +33,23 @@ const state = {
 /* ---------------- 基础 ---------------- */
 
 async function api(path, options = {}) {
-  const res = await fetch(path, {
-    headers: { "Content-Type": "application/json; charset=utf-8" },
-    ...options,
-  });
+  let res;
+  try {
+    res = await fetch(path, {
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+      ...options,
+    });
+  } catch {
+    throw new Error("连不上后端服务，请确认后端已经启动");
+  }
   const body = await res.json().catch(() => ({}));
   if (!res.ok || body.ok === false) {
     const e = body.error || {};
-    throw new Error(e.message ? `${e.message}${e.hint ? "（" + e.hint + "）" : ""}` : `HTTP ${res.status}`);
+    const err = new Error(
+      e.message ? `${e.message}${e.hint ? "（" + e.hint + "）" : ""}` : `请求失败（HTTP ${res.status}）`,
+    );
+    err.hint = e.hint || "";
+    throw err;
   }
   return body.data;
 }
@@ -508,7 +517,11 @@ async function askAboutMaterial() {
     }
     pre.textContent = text;
   } catch (e) {
-    pre.textContent = "问答失败：" + e.message;
+    const msg = String(e.message || "问答失败");
+    const m = msg.match(/^(.*?)（(.*)）$/s);
+    pre.innerHTML = m
+      ? `<span class="err-red">${esc(m[1])}</span>（${esc(m[2])}）`
+      : `<span class="err-red">${esc(msg)}</span>`;
   }
 }
 
@@ -1602,6 +1615,6 @@ window.addEventListener("hashchange", () => {
     const dot = $("#conn");
     dot.className = "dot bad";
     dot.title = "后端未连接";
-    toast("连不上后端：" + e.message, true);
+    toast(e.message || "连不上后端，请确认服务已启动", true);
   }
 })();

@@ -137,6 +137,7 @@ input,select,textarea{font:inherit;color:var(--ink)}
 .btn.ghost{background:transparent;border-color:var(--line-2)}
 .btn.danger{background:#fff;border-color:#F3C9C9;color:var(--red)}
 .btn.danger:hover{background:var(--red-weak)}
+.err-red{color:var(--red);font-weight:600}
 .btn.small{padding:4px 10px;font-size:11.5px;border-radius:7px}
 .btn:disabled{opacity:.5;cursor:not-allowed;box-shadow:none;transform:none}
 .link{border:0;background:transparent;color:var(--primary);font-size:12px;padding:2px 5px;border-radius:6px;font-weight:500}
