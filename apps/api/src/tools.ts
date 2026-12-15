@@ -71,6 +71,10 @@ async function snapshot(tool: ToolName, args: any): Promise<any | null> {
       // 三个字段都要存，少一个就回不去
       return { id: m.id, courseId: m.courseId, folderId: m.folderId };
     }
+    case "rename_material": {
+      const m = await getMaterial(args.materialId);
+      return { id: m.id, title: m.title };
+    }
     case "delete_task": {
       // 删除是整行移除，撤销时要整行插回去
       const t = await assertTask(args.taskId);
@@ -213,6 +217,12 @@ const impls: Record<ToolName, (args: any) => Promise<any>> = {
     return { materialId: m.id, courseId: m.courseId, folderId: m.folderId };
   },
 
+  rename_material: async (a) => {
+    const m = await getMaterial(a.materialId);
+    await db.update(materials).set({ title: a.title }).where(eq(materials.id, a.materialId));
+    return { materialId: m.id, title: a.title };
+  },
+
   create_schedule_slot: async (a) => {
     await assertTask(a.taskId);
     if (a.endAt <= a.startAt) {
@@ -274,6 +284,7 @@ const REVERTIBLE: Record<ToolName, boolean> = {
   set_task_status: true,
   update_task: true,
   move_material: true,
+  rename_material: true,
   create_schedule_slot: true,
   generate_report: true,
 };
@@ -348,6 +359,9 @@ export async function revert(opId: string) {
         .update(materials)
         .set({ courseId: before.courseId, folderId: before.folderId })
         .where(eq(materials.id, before.id));
+      break;
+    case "rename_material":
+      await db.update(materials).set({ title: before.title }).where(eq(materials.id, before.id));
       break;
     case "create_schedule_slot":
       await db.delete(scheduleSlots).where(eq(scheduleSlots.id, after.slotId));

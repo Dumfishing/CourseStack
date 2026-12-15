@@ -28,7 +28,7 @@ pnpm -F @xueqi/desktop dev
 # 命令行扫描目录并建索引（乙的独立包，开发态）
 pnpm -F @xueqi/retrieval scan "C:\path\to\materials" --reset
 
-# 把解析结果导入主库（让 12 个工具操作真实资料）
+# 把解析结果导入主库（让 13 个工具操作真实资料）
 pnpm -F @xueqi/api db:import
 
 # 检索服务（问答，需要 packages/retrieval/.env 配 LLM key）

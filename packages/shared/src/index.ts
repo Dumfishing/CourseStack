@@ -78,6 +78,7 @@ export const ToolName = z.enum([
   "set_task_status",
   "update_task",
   "move_material",
+  "rename_material",
   "create_schedule_slot",
   "generate_report",
 ]);
@@ -193,6 +194,16 @@ export const ToolDefs: Record<ToolName, ToolDef> = {
       courseId: z.string().optional(),
     }),
     describe: (a: any) => `移动资料到 ${a?.folderId ?? a?.courseId ?? "指定位置"}`,
+  },
+
+  rename_material: {
+    readonly: false,
+    requiresConfirm: false,
+    args: z.object({
+      materialId: z.string().min(1),
+      title: z.string().min(1).max(120),
+    }),
+    describe: (a: any) => `把资料改名为「${a?.title ?? ""}」`,
   },
 
   create_schedule_slot: {

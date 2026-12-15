@@ -152,7 +152,7 @@ export async function makePlan(text: string): Promise<PlanResult> {
     "1. 一步只做一件事，不要重复；总步数不超过 8 步。\n" +
     "2. tool 必须是下面列出的工具之一，名字要精确，不许自创。\n" +
     "3. 每个 step 的 args 必须符合该工具的参数要求，不要多写字段；没有的参数就不要写。\n" +
-    "4. 先定 intent：archive（整理归类）/ schedule（排期）/ report（生成或查询汇总）/ manage（修改或删除已有作业）/ unknown。只要能归入前四类，就不许填 unknown。\n" +
+    "4. 先定 intent：archive（整理归类 / 资料改名移动）/ schedule（排期）/ report（生成或查询汇总）/ manage（修改或删除已有作业）/ unknown。只要能归入前四类，就不许填 unknown。\n" +
     "5. 只有动作和对象都不明确时才填 unknown（例如「弄一下」「随便弄弄」「处理一下你看着办」）；此时 steps 必须是空数组 []，clarify 里列 1-3 个要问的问题。\n" +
     "   「课件文件名太乱了统一一下」「资料太乱整理一下」里的「统一 / 整理 / 归类」都算动作明确，intent 是 archive，不要填 unknown。\n" +
     "   「把资料弄一下」「帮我处理一下」这类只有泛泛动词、没说清要做什么的，算动作不明确，intent 填 unknown，不要猜成 archive。\n" +
@@ -182,7 +182,11 @@ export async function makePlan(text: string): Promise<PlanResult> {
     "    用户确认由执行阶段的服务端闸门自动完成，规划阶段照常把 delete_task 写进 steps，不要因为需要确认就省略；\n" +
     "    用户只是说「做完 / 已完成 / 标记完成」时用 set_task_status，不要用 delete_task；\n" +
     "    用户说「推迟 / 延期 / 改截止时间 / 改标题 / 改优先级」时用 update_task（它支持改 dueAt、title、priority），不要用 delete_task；\n" +
-    "    不确定用户指哪条作业时，先用 list_tasks 查，不要凭空猜 taskId。";
+    "    不确定用户指哪条作业时，先用 list_tasks 查，不要凭空猜 taskId。\n" +
+    "16. 用户说的是「资料 / 课件 / 文件 / 资料名」时，只用资料相关工具（search_materials / read_material_text / move_material / rename_material / extract_todos），\n" +
+    "    不要用作业工具（list_tasks / update_task / set_task_status / delete_task）；用户没提到作业时不要查 list_tasks。\n" +
+    "    资料改名用 rename_material（title 写新名字），不要用 update_task。\n" +
+    "    例：「英语作文模板应该是高数的期末复习资料，名字起错了」→ intent 填 archive：search_materials → rename_material / move_material（归到高等数学）。";
 
   const userMsg = { role: "user" as const, content: text };
   const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [

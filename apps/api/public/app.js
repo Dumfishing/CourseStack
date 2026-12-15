@@ -691,6 +691,7 @@ const TOOL_CN = {
   set_task_status: "改作业状态",
   update_task: "改作业",
   move_material: "移动资料",
+  rename_material: "改资料名",
   create_schedule_slot: "安排日程",
   generate_report: "生成周报",
 };
@@ -793,6 +794,8 @@ function stepResultCn(tool, result) {
       return "作业已修改";
     case "move_material":
       return "资料已移动到目标位置";
+    case "rename_material":
+      return `资料已改名为《${result.title || "资料"}》`;
     case "generate_report":
       return `${result.summary || "周报/复习清单"}已生成`;
     case "create_schedule_slot": {
@@ -869,6 +872,8 @@ function stepArgsCn(tool, a) {
           : "目标位置";
       return `把《${matName(a.materialId)}》移到${to}`;
     }
+    case "rename_material":
+      return `把《${matName(a.materialId)}》改名为「${a.title}」`;
     case "create_schedule_slot":
       return `给作业「${taskName(a.taskId)}」安排日程：${fmt(a.startAt)} – ${fmt(a.endAt)}`;
     case "generate_report":
