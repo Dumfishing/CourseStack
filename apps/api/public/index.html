@@ -88,7 +88,7 @@
             <li>本地已索引 <b id="tip-mats">0</b> 份课程资料，支持 PDF / DOCX / PPTX / TXT。</li>
             <li>删除作业、移动资料、排日程这类操作会<b>先停下来等你确认</b>。</li>
             <li>执行完可以点「撤销全部」，或在左侧操作历史里单步撤销。</li>
-            <li>AI 只能调用 11 个受控工具，不能直接读写数据库或文件系统。</li>
+            <li>AI 只能调用系统提供的 12 个工具，不能直接访问数据库或文件系统。</li>
           </ul>
         </div>
       </div>
@@ -139,7 +139,7 @@
         </div>
         <div class="detail-tabs">
           <button class="dt active" id="dtab-content">正文</button>
-          <button class="dt" id="dtab-chunks">原文分块（乙的解析）</button>
+          <button class="dt" id="dtab-chunks">原文分块</button>
         </div>
         <pre id="mat-content"></pre>
         <div id="mat-chunks" class="hidden"><div id="mat-chunk-list" class="chunk-list"></div></div>
@@ -157,7 +157,7 @@
     <!-- 日程 -->
     <section class="view hidden" id="view-slots">
       <div class="view-toolbar">
-        <div class="hint-line">由 AI 的 create_schedule_slot 工具创建（需确认）</div>
+        <div class="hint-line">由 AI 安排日程（写入前会先请你确认）</div>
         <div class="toolbar-actions">
           <div class="chips">
             <button class="chip active" data-slotview="list">列表</button>
@@ -177,7 +177,7 @@
 
     <!-- 报告 -->
     <section class="view hidden" id="view-reports">
-      <div class="hint-line">由 AI 的 generate_report 工具生成</div>
+      <div class="hint-line">由 AI 生成</div>
       <ul id="report-list" class="report-list"></ul>
       <div id="report-detail" class="detail hidden">
         <div class="detail-head">
@@ -197,7 +197,7 @@
         <h2>AI 助手</h2>
         <span class="hint">说一句话 → 看计划 → 确认 → 执行</span>
       </div>
-      <span class="ai-badge">受控工具 · 本地执行</span>
+      <span class="ai-badge">写操作可确认 · 数据本地保存</span>
     </div>
 
     <div class="tool-box">

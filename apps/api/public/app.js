@@ -459,7 +459,7 @@ async function askAboutMaterial() {
       text += "\n\n引用：\n" + data.citations.map((c) => `· [${c.label || c.title}] ${c.excerpt}`).join("\n");
     }
     if (data.hits && data.hits.length) {
-      text += "\n\n检索到的片段：\n" + data.hits.map((h) => `· ${h.title} ${h.label}（score=${Number(h.score).toFixed(2)}）`).join("\n");
+      text += "\n\n参考片段：\n" + data.hits.map((h) => `· 《${h.title}》${h.label ? " " + h.label : ""}`).join("\n");
     }
     pre.textContent = text;
   } catch (e) {
@@ -703,7 +703,7 @@ function renderToolStrip() {
   strip.innerHTML = names.map((n) => {
     const t = state.tools[n];
     const cls = t.requiresConfirm ? "confirm" : t.readonly ? "read" : "write";
-    const kind = t.requiresConfirm ? "需确认" : t.readonly ? "只读" : "写入";
+    const kind = t.requiresConfirm ? "需要你确认" : t.readonly ? "仅查看" : "会修改数据";
     const cn = TOOL_CN[n] || n;
     return `<span class="tchip ${cls}" title="${esc(cn)} · ${esc(kind)}（${esc(n)}）">${esc(cn)}</span>`;
   }).join("");
@@ -713,10 +713,19 @@ function renderToolStrip() {
 
 const toolMeta = (name) => state.tools[name] || { readonly: false, requiresConfirm: false, describe: name };
 
+const INTENT_CN = {
+  archive: "整理归档",
+  schedule: "排期",
+  report: "报告",
+  manage: "作业管理",
+  ask: "问答",
+  unknown: "需要澄清",
+};
+
 function renderPlan(plan) {
   state.plan = plan;
   $("#plan-card").classList.remove("hidden");
-  $("#plan-intent").textContent = plan.intent || "";
+  $("#plan-intent").textContent = INTENT_CN[plan.intent] || plan.intent || "";
 
   const clarify = $("#plan-clarify");
   if (plan.clarify && plan.clarify.length) {
@@ -729,17 +738,17 @@ function renderPlan(plan) {
   $("#plan-steps").innerHTML = plan.steps.map((s, i) => {
     const meta = toolMeta(s.tool);
     const flags = [
-      meta.readonly ? `<span class="tag">只读</span>` : `<span class="tag wait">写操作</span>`,
-      meta.requiresConfirm ? `<span class="tag wait">需确认</span>` : "",
+      meta.readonly ? `<span class="tag">仅查看</span>` : `<span class="tag wait">会修改数据</span>`,
+      meta.requiresConfirm ? `<span class="tag wait">需要你确认</span>` : "",
     ].join(" ");
     return `
     <li>
       <span class="step-no">${i + 1}</span>
       <div class="step-body">
-        <div class="step-top"><span class="stool">${esc(toolCn(s.tool))}</span><span class="sraw">${esc(s.tool)}</span>${flags}</div>
+        <div class="step-top"><span class="stool" title="${esc(s.tool)}">${esc(toolCn(s.tool))}</span>${flags}</div>
         <div class="sreason">${esc(s.reason || "")}</div>
         <div class="sargscn">${esc(stepArgsCn(s.tool, s.args))}</div>
-        <details class="srawbox"><summary>查看原始参数</summary><code class="sargs">${esc(JSON.stringify(s.args ?? {}))}</code></details>
+        <details class="srawbox"><summary>查看原始参数</summary><code class="sargs">${esc(s.tool)} ${esc(JSON.stringify(s.args ?? {}))}</code></details>
       </div>
     </li>`;
   }).join("");
@@ -891,8 +900,7 @@ function renderRun(result) {
       <span class="step-no">${s.idx}</span>
       <div class="step-body">
         <div class="step-top">
-          <span class="stool">${esc(toolCn(s.tool))}</span>
-          <span class="sraw">${esc(s.tool)}</span>
+          <span class="stool" title="${esc(s.tool)}">${esc(toolCn(s.tool))}</span>
           <span class="st st-${s.status}">${esc(t)}</span>
           ${opTag}
         </div>
@@ -1028,7 +1036,7 @@ $("#btn-scan").onclick = async () => {
       method: "POST",
       body: JSON.stringify({ root, courseId: state.activeCourse || undefined }),
     });
-    toast(`扫描完成：成功 ${data.ok} 份、失败 ${data.failed} 份、切出 ${data.chunks} 块`);
+    toast(`扫描完成：成功 ${data.ok} 份、失败 ${data.failed} 份、共 ${data.chunks} 段`);
     if (data.failures.length) {
       console.warn("扫描失败清单", data.failures);
       const names = data.failures.slice(0, 3).map((f) => f.name).join("、");
