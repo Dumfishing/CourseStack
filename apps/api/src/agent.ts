@@ -87,7 +87,7 @@ export async function askAgent(text: string) {
 
 const PlanSchema = z
   .object({
-    intent: z.enum(["archive", "schedule", "report", "ask", "unknown"]),
+    intent: z.enum(["archive", "schedule", "report", "manage", "ask", "unknown"]),
     clarify: z.array(z.string()).max(5).default([]),
     steps: z
       .array(
@@ -112,7 +112,17 @@ const PlanSchema = z
   .refine((p) => p.intent === "unknown" || p.steps.length > 0, {
     message: "intent 不是 unknown 时 steps 不能为空",
     path: ["steps"],
-  });
+  })
+  // manage 必须有实际动作，不能只列一遍作业就交差（模型有时会漏掉写步骤）
+  .refine(
+    (p) =>
+      p.intent !== "manage" ||
+      p.steps.some((s) => s.tool === "set_task_status" || s.tool === "delete_task"),
+    {
+      message: "intent 为 manage 时 steps 必须包含 set_task_status 或 delete_task",
+      path: ["steps"],
+    },
+  );
 
 export type PlanResult = z.infer<typeof PlanSchema> & { usage: unknown };
 
@@ -140,21 +150,31 @@ export async function makePlan(text: string): Promise<PlanResult> {
     "1. 一步只做一件事，不要重复；总步数不超过 8 步。\n" +
     "2. tool 必须是下面列出的工具之一，名字要精确，不许自创。\n" +
     "3. 每个 step 的 args 必须符合该工具的参数要求，不要多写字段；没有的参数就不要写。\n" +
-    "4. 先定 intent：archive（整理归类）/ schedule（排期）/ report（生成或查询汇总）/ unknown。只要能归入前三类，就不许填 unknown。\n" +
-    "5. 只有「要做什么动作」都不明确时才填 unknown（例如「把资料弄一下」）；此时 steps 必须是空数组 []，clarify 里列 1-3 个要问的问题。\n" +
+    "4. 先定 intent：archive（整理归类）/ schedule（排期）/ report（生成或查询汇总）/ manage（修改或删除已有作业）/ unknown。只要能归入前四类，就不许填 unknown。\n" +
+    "5. 只有动作和对象都不明确时才填 unknown（例如「弄一下」「随便弄弄」「处理一下你看着办」）；此时 steps 必须是空数组 []，clarify 里列 1-3 个要问的问题。\n" +
+    "   「课件文件名太乱了统一一下」「资料太乱整理一下」里的「统一 / 整理 / 归类」都算动作明确，intent 是 archive，不要填 unknown。\n" +
     "6. 缺「哪门课 / 哪份资料」这类参数时，不要问用户，先安排一步 search_materials 查询，再继续。\n" +
     "7. 涉及具体资料的任务（archive/schedule/report），第一步一律用 search_materials；课程 id 已在上面的「可用课程」里给出，不要先调 list_courses（只有用户明确要求查看课程列表时才用 list_courses）。\n" +
-    "8. intent 为 schedule 时，steps 中必须至少包含 1 个 create_task。\n" +
-    "9. report 类任务必须先 search_materials，再 generate_report。\n" +
+    "8. intent 为 schedule 时，steps 中必须至少包含 1 个 create_task 或 create_schedule_slot。\n" +
+    "9. report 类任务必须先 search_materials，再 generate_report；\n" +
+    "   但如果用户只是查询已有作业（例如「还有哪些没做完」「列出所有待办」），第一步用 list_tasks 即可，不必 generate_report，intent 填 report。\n" +
     "10. 不得编造 id。课程 id 只能用上面「可用课程」里给出的；资料 id、任务 id 你在规划时不知道，\n" +
     '    要写成 "$stepN" 引用第 N 步的结果（从 0 开始），并在它之前安排产出该 id 的步骤。\n' +
-    '    例：第 0 步 search_materials，第 1 步 extract_todos 的 materialIds 写 ["$step0"]。\n' +
+    '    例：第 0 步 search_materials，第 1 步 extract_todos 的 materialIds 写 ["$step0"]；\n' +
+    '    第 0 步 list_tasks，第 1 步 delete_task 的 taskId 写 "$step0"。\n' +
     '    绝对不要写中文占位符（如「待确认」），那会让执行直接失败。\n' +
     `11. 可用工具及参数：${toolList}\n` +
     "12. create_task 只接受 courseId、title、dueAt、priority、materialId 这几个字段；\n" +
     "    title 必须是直接写出来的中文标题（例如「树与二叉树实验报告」），不要写 $stepN，也不要写 todos 之类的其他字段。\n" +
     "    从资料里提取作业时，按 extract_todos 的结果人工概括几个作业标题，每个作业单独一步 create_task。\n" +
-    "13. 不要把 extract_todos 的返回值整包塞进 create_task；extract_todos 只读、不落库。";
+    "13. 不要把 extract_todos 的返回值整包塞进 create_task；extract_todos 只读、不落库。\n" +
+    "14. 对「已经存在的某条作业」改状态、删除、或排期（例如「把之前的二叉树实验标为完成」「删掉那条过期的作业」「给已建好的计网实验排时间」），\n" +
+    '    第一步一律用 list_tasks（可用 q 按标题过滤、courseId 限定课程），后续步骤的 taskId 写 "$step0"。\n' +
+    "    这类用户意图的 intent 填 manage；只有「给已有作业排时间」仍填 schedule（但不需 create_task）。\n" +
+    "15. delete_task 只在用户明确说「删除 / 删掉 / 移除 / 不要了」某条作业时使用；\n" +
+    "    用户确认由执行阶段的服务端闸门自动完成，规划阶段照常把 delete_task 写进 steps，不要因为需要确认就省略；\n" +
+    "    用户只是说「做完 / 已完成 / 标记完成 / 推迟」时用 set_task_status，不要用 delete_task；\n" +
+    "    不确定用户指哪条作业时，先用 list_tasks 查，不要凭空猜 taskId。";
 
   const userMsg = { role: "user" as const, content: text };
   const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [

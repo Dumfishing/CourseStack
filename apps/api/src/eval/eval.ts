@@ -17,6 +17,8 @@ interface Row {
   expect_intent: string;
   expect_first_tool: string;
   note: string;
+  /** 语义上同样合理的首工具（可选）；补齐 list_tasks 后有些用例两种起点都对 */
+  alt_first_tool?: string;
 }
 
 /** 极简 CSV 解析：按逗号切，不处理引号包裹（用例里没有英文逗号） */
@@ -75,7 +77,8 @@ async function main() {
     const toolOk =
       row.expect_intent === "unknown"
         ? actualClarify > 0
-        : actualTool === row.expect_first_tool;
+        : actualTool === row.expect_first_tool ||
+          (!!row.alt_first_tool && actualTool === row.alt_first_tool);
 
     if (intentOk) intentPass++;
     if (toolOk) toolPass++;

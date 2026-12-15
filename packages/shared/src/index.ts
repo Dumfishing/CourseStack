@@ -64,7 +64,7 @@ export const PatchTaskInput = z.object({
 
 /**
  * 工具清单（唯一真源）。
- * 与《题一-实现细则》§1.2 对齐，共 8 个。
+ * 共 11 个：8 个基础工具 + list_tasks / delete_task / set_task_status。
  * 注意：agent.ts 的工具列表、prompt 里的工具清单都从这里生成，改这里就够了。
  */
 export const ToolName = z.enum([
@@ -72,7 +72,10 @@ export const ToolName = z.enum([
   "search_materials",
   "read_material_text",
   "extract_todos",
+  "list_tasks",
   "create_task",
+  "delete_task",
+  "set_task_status",
   "move_material",
   "create_schedule_slot",
   "generate_report",
@@ -123,11 +126,37 @@ export const ToolDefs: Record<ToolName, ToolDef> = {
     describe: (a: any) => `从 ${a?.materialIds?.length ?? 0} 份资料中抽取作业`,
   },
 
+  list_tasks: {
+    readonly: true,
+    requiresConfirm: false,
+    args: z.object({
+      courseId: z.string().optional(),
+      status: TaskStatus.optional(),
+      q: z.string().optional(),
+    }),
+    describe: (a: any) =>
+      `列出作业${a?.q ? `「${a.q}」` : ""}${a?.status ? `（${a.status}）` : ""}`,
+  },
+
   create_task: {
     readonly: false,
     requiresConfirm: false,
     args: CreateTaskInput,
     describe: (a: any) => `新建作业「${a?.title ?? ""}」`,
+  },
+
+  delete_task: {
+    readonly: false,
+    requiresConfirm: true,
+    args: z.object({ taskId: z.string().min(1) }),
+    describe: (a: any) => `删除作业 ${a?.taskId ?? ""}`,
+  },
+
+  set_task_status: {
+    readonly: false,
+    requiresConfirm: false,
+    args: z.object({ taskId: z.string().min(1), status: TaskStatus }),
+    describe: (a: any) => `把作业状态改为 ${a?.status ?? ""}`,
   },
 
   move_material: {

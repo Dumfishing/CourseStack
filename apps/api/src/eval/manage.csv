@@ -1,0 +1,8 @@
+﻿id,instruction,expect_intent,expect_first_tool,note
+M01,把已有的「实验2 二叉树遍历」标记为完成,manage,list_tasks,已有作业改状态
+M02,删掉那条过期的编译原理作业,manage,list_tasks,明确删除
+M03,把数据结构课里未完成的作业标记为完成,manage,list_tasks,带课程过滤
+M04,移除「计网实验报告」这条作业,manage,list_tasks,移除=删除
+M05,给已经建好的「实验2 二叉树遍历」安排周五晚上七点到九点,schedule,list_tasks,已有作业排期不需 create_task
+M06,把做了一半的那个作业改成进行中,manage,list_tasks,改状态为 DOING
+M07,列出所有还没做完的作业,report,list_tasks,查询作业不写库

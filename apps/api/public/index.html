@@ -61,6 +61,14 @@
 
       <div class="kpi-row" id="kpi-row"></div>
 
+      <!-- 今日焦点 -->
+      <div class="focus-row">
+        <div class="card focus-card" id="focus-today">
+          <div class="card-head"><h3>今日焦点</h3><span class="focus-date" id="focus-date"></span></div>
+          <div id="focus-body" class="focus-body"></div>
+        </div>
+      </div>
+
       <div class="grid-2">
         <div class="card">
           <div class="card-head"><h3>即将到期</h3><button class="link" data-goto="tasks">全部作业 →</button></div>
@@ -80,7 +88,7 @@
             <li>本地已索引 <b id="tip-mats">0</b> 份课程资料，支持 PDF / DOCX / PPTX / TXT。</li>
             <li>删除作业、移动资料、排日程这类操作会<b>先停下来等你确认</b>。</li>
             <li>执行完可以点「撤销全部」，或在左侧操作历史里单步撤销。</li>
-            <li>AI 只能调用 8 个受控工具，不能直接读写数据库或文件系统。</li>
+            <li>AI 只能调用 11 个受控工具，不能直接读写数据库或文件系统。</li>
           </ul>
         </div>
       </div>
@@ -116,6 +124,10 @@
           <input id="mat-q" placeholder="搜索资料，例如：二叉树 / 截止时间" />
           <button id="btn-mat-search" class="btn small">搜索</button>
         </div>
+        <div class="scan-row">
+          <input id="scan-root" placeholder="扫描目录路径，例如：D:\课件\数据结构" />
+          <button id="btn-scan" class="btn small">扫描导入</button>
+        </div>
         <div class="chips" id="mat-course-chips"></div>
       </div>
       <ul id="material-list" class="mat-list"></ul>
@@ -144,8 +156,18 @@
 
     <!-- 日程 -->
     <section class="view hidden" id="view-slots">
-      <div class="hint-line">由 AI 的 create_schedule_slot 工具创建（需确认）</div>
+      <div class="view-toolbar">
+        <div class="hint-line">由 AI 的 create_schedule_slot 工具创建（需确认）</div>
+        <div class="toolbar-actions">
+          <div class="chips">
+            <button class="chip active" data-slotview="list">列表</button>
+            <button class="chip" data-slotview="week">周视图</button>
+          </div>
+          <a id="btn-export-ics" class="btn small ghost" href="/api/slots.ics" download>导出 .ics</a>
+        </div>
+      </div>
       <ul id="slot-list" class="slot-list"></ul>
+      <div id="week-grid" class="week-grid hidden"></div>
     </section>
 
     <!-- 报告 -->
@@ -173,7 +195,13 @@
       <span class="ai-badge">受控工具 · 本地执行</span>
     </div>
 
-    <div class="tool-strip" id="tool-strip" title="AI 只能调用这些受控工具"></div>
+    <div class="tool-box">
+      <div class="tool-box-head">
+        <span>AI 可用的能力（只能调用这些，不会乱动你的数据）</span>
+        <button id="btn-tool-toggle" class="tool-toggle" type="button">收起</button>
+      </div>
+      <div class="tool-strip" id="tool-strip"></div>
+    </div>
 
     <div class="chat">
       <div class="ai-tip">我可以直接操作课程、作业、资料和日程。试试下面的说法：</div>
@@ -182,6 +210,7 @@
         <button class="pchip" data-prompt="生成一份本周的学习周报">生成本周学习周报</button>
         <button class="pchip" data-prompt="新建一个作业：编译原理实验，挂在数据结构课下，然后把它排到本周日晚上七点到九点">建作业并排期</button>
         <button class="pchip" data-prompt="把「实验2 说明.txt」移到计算机网络这门课下，先给我看计划">移动资料（先看计划）</button>
+        <button class="pchip" data-prompt="把已有的「实验2 二叉树遍历」标记为完成，先给我看计划">标记作业完成（已有作业）</button>
       </div>
 
       <!-- 计划卡片 -->

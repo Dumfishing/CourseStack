@@ -1,23 +1,33 @@
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
+import { existsSync } from "node:fs";
 import { getDocument, GlobalWorkerOptions } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import type { Block, FileMeta, ParseResult } from "./types.js";
 
 const require = createRequire(import.meta.url);
-const workerPath = require.resolve("pdfjs-dist/legacy/build/pdf.worker.mjs");
-GlobalWorkerOptions.workerSrc = pathToFileURL(workerPath).href;
+// Node 下 pdf.js 会禁用 Worker（isNodeJS 分支），workerSrc 只是兜底默认值。
+// 打包进 dist 后 pdf.worker.mjs 不在产物里，require.resolve 会抛错，
+// 因此容忍失败：解析不到 worker 就跳过，文本抽取不受影响。
+let workerPath = "";
+try {
+  workerPath = require.resolve("pdfjs-dist/legacy/build/pdf.worker.mjs");
+} catch {
+  workerPath = "";
+}
+if (workerPath) GlobalWorkerOptions.workerSrc = pathToFileURL(workerPath).href;
 
 // 中文 PDF 多用 GBK 系 CID 字体：没有 .bcmap，pdf.js 装不出字体，
-// 会把整段 CJK 直接丢掉 —— 结果是"解析成功"但只剩数字和英文。
-// 路径必须是本地路径：Node 分支的 fetchData 就是 fs.readFile(url)，
-// 给 file:// URL 一样读不到（会报 Unable to load CMap data）。
-// 另外 pdf.js 会校验结尾必须是 "/"，所以这里统一成正斜杠，别用 path.sep。
-const PDFJS_ROOT = path.resolve(path.dirname(workerPath), "../..");
+// 会把整段 CJK 直接丢掉。pdfjs-dist v5 已把 cmaps/standard_fonts 打进包内，
+// 外部目录可能不存在（尤其打包后），所以只在目录真实存在时才传入，
+// 否则依赖 v5 内置的 CMap 支持（开发态扫描已验证中文抽取正常）。
+const PDFJS_ROOT = workerPath ? path.resolve(path.dirname(workerPath), "../..") : "";
 const toUrlDir = (dir: string): string => `${dir.split(path.sep).join("/")}/`;
-const CMAP_DIR = toUrlDir(path.join(PDFJS_ROOT, "cmaps"));
-const FONT_DIR = toUrlDir(path.join(PDFJS_ROOT, "standard_fonts"));
+const CMAP_DIR = PDFJS_ROOT ? toUrlDir(path.join(PDFJS_ROOT, "cmaps")) : "";
+const FONT_DIR = PDFJS_ROOT ? toUrlDir(path.join(PDFJS_ROOT, "standard_fonts")) : "";
+const hasCmaps = CMAP_DIR ? existsSync(CMAP_DIR.slice(0, -1)) : false;
+const hasFonts = FONT_DIR ? existsSync(FONT_DIR.slice(0, -1)) : false;
 
 export async function parsePdf(abs: string): Promise<ParseResult> {
   const st = await stat(abs);
@@ -39,9 +49,8 @@ export async function parsePdf(abs: string): Promise<ParseResult> {
     const doc = await getDocument({
       data: new Uint8Array(buf),
       useSystemFonts: true,
-      cMapUrl: CMAP_DIR,
-      cMapPacked: true,
-      standardFontDataUrl: FONT_DIR,
+      ...(hasCmaps ? { cMapUrl: CMAP_DIR, cMapPacked: true } : {}),
+      ...(hasFonts ? { standardFontDataUrl: FONT_DIR } : {}),
     }).promise;
     try {
       const blocks: Block[] = [];

@@ -9,6 +9,7 @@ import { courses, tasks, operations, runs, steps, materials, materialChunks, sch
 import { runTool, revert, ToolError } from "./tools";
 import { askAgent, makePlan, askMaterial } from "./agent";
 import { ensureSchema, seedIfEmpty } from "./db/bootstrap";
+import { scanDir } from "./scan/scan-dir";
 
 const app = express();
 app.use(cors());
@@ -86,6 +87,50 @@ app.get("/api/slots", async (_req, res) => {
   res.json({ ok: true, data: rows });
 });
 
+// ===== 日程导出 .ics（可导入日历 / 手机）=====
+app.get("/api/slots.ics", async (_req, res) => {
+  const rows = await db.select().from(scheduleSlots).orderBy(asc(scheduleSlots.startAt));
+  const allTasks = await db.select().from(tasks);
+  const titleOf = (taskId: string) => allTasks.find((t) => t.id === taskId)?.title ?? "";
+
+  const fmtIcs = (iso: string) => {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    const p = (n: number) => String(n).padStart(2, "0");
+    return `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}T${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}Z`;
+  };
+  const escText = (s: string) =>
+    String(s ?? "").replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+
+  const lines = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//CourseStack//课栈//ZH",
+    "CALSCALE:GREGORIAN",
+  ];
+  for (const s of rows) {
+    const start = fmtIcs(s.startAt);
+    const end = fmtIcs(s.endAt);
+    if (!start || !end) continue;
+    const summary = s.title || titleOf(s.taskId) || "课栈日程";
+    lines.push(
+      "BEGIN:VEVENT",
+      `UID:${s.id}@coursestack`,
+      `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, "").split(".")[0]}Z`,
+      `DTSTART:${start}`,
+      `DTEND:${end}`,
+      `SUMMARY:${escText(summary)}`,
+      "END:VEVENT",
+    );
+  }
+  lines.push("END:VCALENDAR");
+
+  res
+    .type("text/calendar")
+    .setHeader("Content-Disposition", 'attachment; filename="coursestack-schedule.ics"')
+    .send(lines.join("\r\n"));
+});
+
 // ===== 报告列表 =====
 app.get("/api/reports", async (_req, res) => {
   const rows = await db.select().from(reports).orderBy(desc(reports.createdAt));
@@ -130,6 +175,18 @@ app.post("/api/tasks", async (req, res) => {
   });
   const [row] = await db.select().from(tasks).where(eq(tasks.id, id));
   res.status(201).json({ ok: true, data: row });
+});
+
+// ===== 目录扫描（开发态与打包版共用，不依赖 node:sqlite）=====
+app.post("/api/scan", async (req, res) => {
+  const root = String(req.body?.root ?? "").trim();
+  if (!root) return fail(res, 400, "INVALID_PARAM", "root 不能为空");
+  const courseId = typeof req.body?.courseId === "string" && req.body.courseId ? req.body.courseId : undefined;
+  try {
+    res.json({ ok: true, data: await scanDir(root, { courseId }) });
+  } catch (e) {
+    fail(res, 400, "SCAN_FAILED", "扫描失败", String((e as Error).message).slice(0, 200));
+  }
 });
 
 // ===== 工具层 =====
@@ -560,6 +617,17 @@ app.get("/api/runs/:id", async (req, res) => {
       })),
     },
   });
+});
+
+// ===== 手动删除作业（走 runTool，留快照可撤销）=====
+app.delete("/api/tasks/:id", async (req, res) => {
+  try {
+    res.json(await runTool("delete_task", { taskId: req.params.id }));
+  } catch (e) {
+    const err = e as ToolError;
+    const status = err.code === "NOT_FOUND" ? 404 : 409;
+    fail(res, status, err.code, err.message, err.hint);
+  }
 });
 
 app.patch("/api/tasks/:id", async (req, res) => {

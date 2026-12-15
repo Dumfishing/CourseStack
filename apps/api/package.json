@@ -9,12 +9,13 @@
     "db:seed": "tsx src/db/seed.ts",
     "db:import": "tsx src/db/import-retrieval.ts",
     "eval": "tsx src/eval/eval.ts",
-    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --target=node22 --external:express --external:cors --external:dotenv --external:drizzle-orm --external:@libsql/client --external:openai --external:zod --outfile=dist/index.js",
+    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --target=node22 --external:express --external:cors --external:dotenv --external:drizzle-orm --external:@libsql/client --external:openai --external:zod --external:mammoth --outfile=dist/index.js",
     "start:prod": "node dist/index.js"
   },
   "dependencies": {
     "@libsql/client": "^0.18.0",
     "@xueqi/shared": "workspace:*",
+    "@xueqi/retrieval": "workspace:*",
     "cors": "2.8.5",
     "dotenv": "^18.0.10",
     "drizzle-orm": "^0.45.4",

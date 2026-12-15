@@ -1,6 +1,7 @@
 // 课栈 CourseStack · 前端（原生 JS，无构建）
 // 接口：/api/courses /api/tasks /api/materials /api/materials/:id /api/materials/:id/chunks
 //       /api/slots /api/reports /api/tools /api/operations /api/ask
+//       DELETE /api/tasks/:id（手动删除，留快照可撤销）
 //       /api/agent/plan /api/runs /api/runs/:id/execute
 //       /api/runs/:id/steps/:stepId/{confirm,skip} /api/runs/:id/undo
 
@@ -18,6 +19,7 @@ const state = {
   filter: "all",
   activeCourse: null,
   view: "overview",
+  slotView: "list",
   matQ: "",
   plan: null,
   runId: null,
@@ -133,12 +135,87 @@ function renderKpi() {
     .join("");
 }
 
+function renderFocus() {
+  const now = new Date();
+  $("#focus-date").textContent = `${now.getMonth() + 1}月${now.getDate()}日 ${weekday[now.getDay()]}`;
+  const day0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+  // 今天要交的作业
+  const todayDue = state.tasks.filter((t) => {
+    if (t.status === "DONE" || !t.dueAt) return false;
+    const d = new Date(t.dueAt);
+    return d.getFullYear() === day0.getFullYear() && d.getMonth() === day0.getMonth() && d.getDate() === day0.getDate();
+  });
+  // 今天的日程
+  const todaySlots = state.slots.filter((s) => {
+    const d = new Date(s.startAt);
+    return d.getFullYear() === day0.getFullYear() && d.getMonth() === day0.getMonth() && d.getDate() === day0.getDate();
+  }).sort((a, b) => new Date(a.startAt) - new Date(b.startAt));
+
+  const col = (title, items, emptyText) => {
+    const html = items.length
+      ? items.map((it) => it.html).join("")
+      : `<div class="focus-empty">${emptyText}</div>`;
+    return `<div class="focus-col"><div class="focus-col-title">${title}</div>${html}</div>`;
+  };
+
+  const dueItems = todayDue.map((t) => {
+    const hm = t.dueAt ? `${pad2(new Date(t.dueAt).getHours())}:${pad2(new Date(t.dueAt).getMinutes())}` : "";
+    return {
+      html: `<div class="focus-item" data-goto="tasks">
+        <span class="focus-ico todo">📌</span>
+        <div class="focus-main"><div class="focus-title">${esc(t.title)}</div><div class="focus-meta">${esc(courseName(t.courseId))} · ${hm} 截止</div></div>
+      </div>`,
+    };
+  });
+
+  const slotItems = todaySlots.map((s) => {
+    const d = new Date(s.startAt);
+    const e = new Date(s.endAt);
+    const t = state.tasks.find((x) => x.id === s.taskId);
+    return {
+      html: `<div class="focus-item" data-goto="slots">
+        <span class="focus-ico slot">🕐</span>
+        <div class="focus-main"><div class="focus-title">${esc(s.title || (t ? t.title : "日程"))}</div><div class="focus-meta">${pad2(d.getHours())}:${pad2(d.getMinutes())}–${pad2(e.getHours())}:${pad2(e.getMinutes())}</div></div>
+      </div>`,
+    };
+  });
+
+  // 即将到期（未来 3 天，非今天）
+  const upcoming = state.tasks
+    .filter((t) => {
+      if (t.status === "DONE" || !t.dueAt) return false;
+      const d = new Date(t.dueAt);
+      const diff = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - day0) / 86400000);
+      return diff > 0 && diff <= 3;
+    })
+    .sort((a, b) => new Date(a.dueAt) - new Date(b.dueAt))
+    .slice(0, 3);
+  const upcomingItems = upcoming.map((t) => ({
+    html: `<div class="focus-item" data-goto="tasks">
+      <span class="focus-ico done">✅</span>
+      <div class="focus-main"><div class="focus-title">${esc(t.title)}</div><div class="focus-meta">${esc(dueLabel(t.dueAt))}</div></div>
+    </div>`,
+  }));
+
+  const body =
+    col("今天要交", dueItems, "今天没有截止的作业 🎉") +
+    col("今天的日程", slotItems, "今天还没有安排日程") +
+    col("未来 3 天到期", upcomingItems, "近 3 天没有到期作业");
+
+  $("#focus-body").innerHTML = body;
+  $("#focus-body").querySelectorAll(".focus-item").forEach((it) => {
+    it.onclick = () => switchView(it.dataset.goto);
+  });
+}
+
 function renderOverview() {
   const now = new Date();
   $("#today-line").textContent = `TODAY · ${now.getMonth() + 1}月${now.getDate()}日 ${weekday[now.getDay()]}`;
   const h = now.getHours();
   $("#greet").textContent = h < 6 ? "夜深了，同学。" : h < 12 ? "同学，上午好。" : h < 18 ? "同学，下午好。" : "同学，晚上好。";
   $("#tip-mats").textContent = state.materials.length;
+  renderFocus();
 
   // 即将到期
   const due = state.tasks
@@ -258,6 +335,7 @@ function renderTasks() {
           <span>${t.source === "ai" ? "AI 创建" : "手动创建"}</span>
         </div>
       </div>
+      <button class="task-del" data-del="${t.id}" title="删除作业（可在操作历史撤销）" aria-label="删除作业">✕</button>
     </li>`;
   }).join("");
 
@@ -273,6 +351,19 @@ function renderTasks() {
       } catch (e) {
         toast(e.message, true);
         cb.checked = !cb.checked;
+      }
+    };
+  });
+
+  ul.querySelectorAll("button[data-del]").forEach((btn) => {
+    btn.onclick = async () => {
+      if (!window.confirm("确定删除这条作业吗？删除后可在左侧操作历史里撤销。")) return;
+      try {
+        await api(`/api/tasks/${btn.dataset.del}`, { method: "DELETE" });
+        toast("作业已删除，可在操作历史撤销");
+        await loadAll();
+      } catch (e) {
+        toast(e.message, true);
       }
     };
   });
@@ -379,27 +470,136 @@ async function askAboutMaterial() {
 
 function renderSlots() {
   const ul = $("#slot-list");
+  const week = $("#week-grid");
+  const mode = state.slotView;
+  ul.classList.toggle("hidden", mode !== "list");
+  week.classList.toggle("hidden", mode !== "week");
+
   if (!state.slots.length) {
     ul.innerHTML = `<div class="empty">还没有日程。让 AI 说一句「给作业排个时间」试试。</div>`;
+    if (mode === "week") week.innerHTML = `<div class="empty">还没有日程，周视图为空。</div>`;
     return;
   }
-  ul.innerHTML = state.slots.map((s) => {
-    const d = new Date(s.startAt);
-    const e = new Date(s.endAt);
-    const t = state.tasks.find((x) => x.id === s.taskId);
-    const dateTxt = Number.isNaN(d.getTime())
-      ? esc(s.startAt)
-      : `${d.getMonth() + 1}月${d.getDate()}日 ${weekday[d.getDay()]}`;
-    const timeTxt = Number.isNaN(d.getTime()) ? "" : `${pad2(d.getHours())}:${pad2(d.getMinutes())}–${pad2(e.getHours())}:${pad2(e.getMinutes())}`;
-    return `
-    <li class="slot-card">
-      <div class="slot-card-top">
-        <span class="slot-time-badge">${esc(dateTxt)}${timeTxt ? " " + timeTxt : ""}</span>
-        <span class="report-title">${esc(s.title || (t ? t.title : "日程"))}</span>
-      </div>
-      <div class="tmeta">${t ? `<span>关联作业：${esc(t.title)}</span>` : "<span>无关联作业</span>"}<span>创建于 ${fmt(s.createdAt)}</span></div>
-    </li>`;
+
+  if (mode === "list") {
+    ul.innerHTML = state.slots.map((s) => {
+      const d = new Date(s.startAt);
+      const e = new Date(s.endAt);
+      const t = state.tasks.find((x) => x.id === s.taskId);
+      const dateTxt = Number.isNaN(d.getTime())
+        ? esc(s.startAt)
+        : `${d.getMonth() + 1}月${d.getDate()}日 ${weekday[d.getDay()]}`;
+      const timeTxt = Number.isNaN(d.getTime()) ? "" : `${pad2(d.getHours())}:${pad2(d.getMinutes())}–${pad2(e.getHours())}:${pad2(e.getMinutes())}`;
+      return `
+      <li class="slot-card">
+        <div class="slot-card-top">
+          <span class="slot-time-badge">${esc(dateTxt)}${timeTxt ? " " + timeTxt : ""}</span>
+          <span class="report-title">${esc(s.title || (t ? t.title : "日程"))}</span>
+        </div>
+        <div class="tmeta">${t ? `<span>关联作业：${esc(t.title)}</span>` : "<span>无关联作业</span>"}<span>创建于 ${fmt(s.createdAt)}</span></div>
+      </li>`;
+    }).join("");
+    return;
+  }
+
+  renderWeekGrid(week);
+}
+
+/* ---------------- 周视图：一周七天的时间格 ---------------- */
+
+function renderWeekGrid(week) {
+  const now = new Date();
+  const start = new Date(now);
+  const dow = (now.getDay() + 6) % 7; // 周一=0 … 周日=6
+  start.setDate(now.getDate() - dow);
+  start.setHours(0, 0, 0, 0);
+
+  const days = [];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(start);
+    d.setDate(start.getDate() + i);
+    days.push(d);
+  }
+
+  const START_H = 7;            // 视图起点 07:00
+  const END_H = 23;             // 视图终点 23:00（不含）
+  const HOUR_H = 44;            // 每小时像素高度
+  const VIS_FROM = START_H * 60;
+  const VIS_TO = END_H * 60;
+  const BOARD_H = (END_H - START_H) * HOUR_H;
+  const HOURS = Array.from({ length: END_H - START_H }, (_, i) => START_H + i);
+  const dayNames = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+
+  const dayHead = days
+    .map((d, i) => {
+      const isToday = d.toDateString() === now.toDateString();
+      return `<div class="wk-dayhead ${isToday ? "today" : ""}">${dayNames[i]}<span>${d.getMonth() + 1}/${d.getDate()}</span>${isToday ? '<em>今天</em>' : ""}</div>`;
+    })
+    .join("");
+
+  // 左侧：每一行是一个「时间段」07:00–08:00
+  const axis = HOURS.map((h) =>
+    `<div class="wk-hour ${h === now.getHours() ? "now" : ""}" style="height:${HOUR_H}px"><b>${pad2(h)}:00</b><span>–${pad2(h + 1)}:00</span></div>`
+  ).join("");
+
+  // 每天一列：横线是背景，日程按真实起止时间绝对定位成一整块（跨小时盖过横线）
+  const cols = days.map((d) => {
+    const isToday = d.toDateString() === now.toDateString();
+    const next = new Date(d);
+    next.setDate(d.getDate() + 1);
+    const items = [];
+    state.slots.forEach((s) => {
+      const a = new Date(s.startAt);
+      const b = s.endAt ? new Date(s.endAt) : new Date(a.getTime() + 3600000);
+      if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime())) return;
+      if (!(a < next && b > d)) return; // 不在这一天
+      let from = a.getHours() * 60 + a.getMinutes();
+      let to = b.getHours() * 60 + b.getMinutes();
+      if (to <= from) to += 1440; // 跨零点
+      from = Math.max(from, VIS_FROM);
+      to = Math.min(to, VIS_TO);
+      if (to <= from) return;
+      const tt = state.tasks.find((x) => x.id === s.taskId);
+      items.push({
+        s: from, e: to,
+        top: ((from - VIS_FROM) / 60) * HOUR_H,
+        height: Math.max(((to - from) / 60) * HOUR_H, 20),
+        title: s.title || (tt ? tt.title : "日程"),
+        range: `${pad2(a.getHours())}:${pad2(a.getMinutes())}–${pad2(b.getHours())}:${pad2(b.getMinutes())}`,
+      });
+    });
+    // 同列重叠的日程并排显示
+    const lanesEnd = [];
+    items.sort((x, y) => x.s - y.s || x.e - y.e).forEach((ev) => {
+      let lane = lanesEnd.findIndex((end) => end <= ev.s);
+      if (lane < 0) { lane = lanesEnd.length; lanesEnd.push(ev.e); }
+      else lanesEnd[lane] = ev.e;
+      ev.lane = lane;
+    });
+    const laneCount = Math.max(lanesEnd.length, 1);
+    const blocks = items.map((ev) => {
+      const w = 100 / laneCount;
+      return `<div class="wk-event" style="top:${ev.top}px;height:${ev.height}px;left:calc(${ev.lane * w}% + 2px);width:calc(${w}% - 4px)" title="${esc(ev.title)} · ${esc(ev.range)}">
+        <span class="wk-ev-time">${esc(ev.range)}</span>
+        <span class="wk-ev-title">${esc(ev.title)}</span>
+      </div>`;
+    }).join("");
+    return `<div class="wk-col ${isToday ? "today" : ""}" style="height:${BOARD_H}px;background-size:100% ${HOUR_H}px">${blocks}</div>`;
   }).join("");
+
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const nowLine = nowMin >= VIS_FROM && nowMin < VIS_TO
+    ? `<div class="wk-nowline" style="top:${((nowMin - VIS_FROM) / 60) * HOUR_H}px"><span>${pad2(now.getHours())}:${pad2(now.getMinutes())}</span></div>`
+    : "";
+
+  week.innerHTML = `
+    <div class="week-board">
+      <div class="week-head"><div class="wk-corner">时间</div>${dayHead}</div>
+      <div class="week-body">
+        <div class="wk-axis">${axis}</div>
+        <div class="wk-cols">${cols}${nowLine}</div>
+      </div>
+    </div>`;
 }
 
 function renderReports() {
@@ -443,7 +643,7 @@ function renderOps() {
     return `
     <li>
       <div class="oprow">
-        <span class="optool ${done ? "opdone" : ""}" title="${esc(op.tool)}">${esc(op.tool)}</span>
+        <span class="optool ${done ? "opdone" : ""}" title="${esc(op.tool)}">${esc(toolCn(op.tool))}</span>
         <span class="optime">${fmt(op.createdAt)}</span>
         ${done ? `<span class="tag">已撤销</span>` : `<button class="btn small danger" data-op="${op.id}">撤销</button>`}
       </div>
@@ -467,6 +667,22 @@ function renderOps() {
 
 /* ---------------- 渲染：工具条 ---------------- */
 
+// AI 可调用工具的中文短名（界面显示中文，英文原名放 title 里备查）
+const TOOL_CN = {
+  list_courses: "课程列表",
+  search_materials: "搜索资料",
+  read_material_text: "读资料正文",
+  extract_todos: "提取作业",
+  list_tasks: "作业列表",
+  create_task: "新建作业",
+  delete_task: "删除作业",
+  set_task_status: "改作业状态",
+  move_material: "移动资料",
+  create_schedule_slot: "安排日程",
+  generate_report: "生成周报",
+};
+const toolCn = (name) => TOOL_CN[name] || name;
+
 function renderToolStrip() {
   const names = Object.keys(state.tools);
   const strip = $("#tool-strip");
@@ -474,7 +690,9 @@ function renderToolStrip() {
   strip.innerHTML = names.map((n) => {
     const t = state.tools[n];
     const cls = t.requiresConfirm ? "confirm" : t.readonly ? "read" : "write";
-    return `<span class="tchip ${cls}" title="${esc(t.describe || n)}">${esc(n)}</span>`;
+    const kind = t.requiresConfirm ? "需确认" : t.readonly ? "只读" : "写入";
+    const cn = TOOL_CN[n] || n;
+    return `<span class="tchip ${cls}" title="${esc(cn)} · ${esc(kind)}（${esc(n)}）">${esc(cn)}</span>`;
   }).join("");
 }
 
@@ -505,7 +723,7 @@ function renderPlan(plan) {
     <li>
       <span class="step-no">${i + 1}</span>
       <div class="step-body">
-        <div class="step-top"><span class="stool">${esc(s.tool)}</span>${flags}</div>
+        <div class="step-top"><span class="stool">${esc(toolCn(s.tool))}</span><span class="sraw">${esc(s.tool)}</span>${flags}</div>
         <div class="sreason">${esc(s.reason || "")}</div>
         <code class="sargs">${esc(JSON.stringify(s.args ?? {}))}</code>
       </div>
@@ -525,6 +743,46 @@ function clearPlan() {
 }
 
 /* ---------------- 执行结果 ---------------- */
+
+// 把一次工具执行结果翻成中文摘要；不再把带 slotId/opId 的原始 JSON 直接露给用户
+const TASK_STATUS_CN = { TODO: "待办", DOING: "进行中", DONE: "已完成" };
+function stepResultCn(tool, result) {
+  if (!result || typeof result !== "object") return "";
+  const n = (x) => (Array.isArray(x) ? x.length : 0);
+  switch (tool) {
+    case "list_courses":
+      return `列出 ${n(result.items)} 门课程`;
+    case "search_materials":
+      return `找到 ${result.count ?? n(result.items)} 份资料`;
+    case "read_material_text":
+      return `已读取《${result.title || "资料"}》正文 ${String(result.text || "").length} 字`;
+    case "extract_todos":
+      return `提取到 ${result.count ?? n(result.todos)} 条待办`;
+    case "list_tasks":
+      return `列出 ${result.count ?? n(result.items)} 条作业`;
+    case "create_task":
+      return "已新建作业";
+    case "delete_task":
+      return "已删除作业";
+    case "set_task_status":
+      return `作业状态已改为「${TASK_STATUS_CN[result.status] || result.status || "完成"}」`;
+    case "move_material":
+      return "资料已移动到目标位置";
+    case "generate_report":
+      return `${result.summary || "周报/复习清单"}已生成`;
+    case "create_schedule_slot": {
+      const s = state.slots.find((x) => x.id === result.slotId);
+      if (s && s.startAt && s.endAt) {
+        const a = new Date(s.startAt);
+        const b = new Date(s.endAt);
+        return `已安排 ${a.getMonth() + 1}月${a.getDate()}日 ${pad2(a.getHours())}:${pad2(a.getMinutes())}–${pad2(b.getHours())}:${pad2(b.getMinutes())}`;
+      }
+      return "已安排日程";
+    }
+    default:
+      return "执行成功";
+  }
+}
 
 function renderRun(result) {
   state.runId = result.runId;
@@ -546,11 +804,12 @@ function renderRun(result) {
       <span class="step-no">${s.idx}</span>
       <div class="step-body">
         <div class="step-top">
-          <span class="stool">${esc(s.tool)}</span>
+          <span class="stool">${esc(toolCn(s.tool))}</span>
+          <span class="sraw">${esc(s.tool)}</span>
           <span class="st st-${s.status}">${esc(t)}</span>
           ${opTag}
         </div>
-        <code class="sargs">${esc(JSON.stringify(s.result ?? {}))}</code>
+        ${s.result ? `<div class="sres">${esc(stepResultCn(s.tool, s.result))}</div>` : ""}
         ${s.error ? `<div class="serr">${esc(s.error)}</div>` : ""}
       </div>
     </li>`;
@@ -560,7 +819,7 @@ function renderRun(result) {
   if (result.awaiting) {
     box.classList.remove("hidden");
     $("#await-desc").textContent =
-      `第 ${result.awaiting.idx} 步 · ${result.awaiting.tool} · ${result.awaiting.reason || ""}`;
+      `第 ${result.awaiting.idx} 步 · ${toolCn(result.awaiting.tool)} · ${result.awaiting.reason || ""}`;
   } else {
     box.classList.add("hidden");
   }
@@ -632,6 +891,15 @@ $$("#task-chips .chip").forEach((chip) => {
   };
 });
 
+$$("[data-slotview]").forEach((chip) => {
+  chip.onclick = () => {
+    $$("[data-slotview]").forEach((c) => c.classList.remove("active"));
+    chip.classList.add("active");
+    state.slotView = chip.dataset.slotview;
+    renderSlots();
+  };
+});
+
 $("#btn-ask-mat").onclick = askAboutMaterial;
 $("#ask-q").onkeydown = (e) => { if (e.key === "Enter") askAboutMaterial(); };
 $("#btn-ask-close").onclick = () => $("#ask-answer").classList.add("hidden");
@@ -648,6 +916,31 @@ $("#mat-q").onkeydown = (e) => {
   if (e.key === "Enter") {
     state.matQ = $("#mat-q").value.trim();
     renderMaterials();
+  }
+};
+
+$("#btn-scan").onclick = async () => {
+  const root = $("#scan-root").value.trim();
+  if (!root) return toast("先填要扫描的目录路径", true);
+  const btn = $("#btn-scan");
+  btn.disabled = true;
+  btn.textContent = "扫描中…";
+  try {
+    const data = await api("/api/scan", {
+      method: "POST",
+      body: JSON.stringify({ root, courseId: state.activeCourse || undefined }),
+    });
+    toast(`扫描完成：成功 ${data.ok} 份、失败 ${data.failed} 份、切出 ${data.chunks} 块`);
+    if (data.failures.length) {
+      console.warn("扫描失败清单", data.failures);
+      toast(`有 ${data.failed} 份解析失败（详见控制台）`, true);
+    }
+    await loadAll();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "扫描导入";
   }
 };
 
@@ -719,8 +1012,8 @@ $("#btn-execute").onclick = async () => {
       body: JSON.stringify({ input: text, plan: state.plan }),
     });
     const result = await api(`/api/runs/${created.runId}/execute`, { method: "POST" });
-    renderRun(result);
     await loadAll();
+    renderRun(result);
   } catch (e) {
     toast(e.message, true);
   } finally {
@@ -737,9 +1030,9 @@ $("#btn-confirm").onclick = async () => {
       `/api/runs/${state.runId}/steps/${state.awaiting.stepId}/confirm`,
       { method: "POST" },
     );
+    await loadAll();
     renderRun(result);
     toast("已确认，继续执行");
-    await loadAll();
   } catch (e) {
     toast(e.message, true);
   } finally {
@@ -789,6 +1082,12 @@ $("#btn-undo").onclick = async () => {
 };
 
 $("#btn-discard").onclick = () => { clearPlan(); toast("已放弃计划"); };
+
+$("#btn-tool-toggle").onclick = () => {
+  const strip = $("#tool-strip");
+  const hidden = strip.classList.toggle("hidden");
+  $("#btn-tool-toggle").textContent = hidden ? "展开" : "收起";
+};
 
 /* ---------------- 启动 ---------------- */
 

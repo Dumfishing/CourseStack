@@ -13,6 +13,9 @@ importers:
       '@libsql/client':
         specifier: ^0.18.0
         version: 0.18.0
+      '@xueqi/retrieval':
+        specifier: workspace:*
+        version: link:../../packages/retrieval
       '@xueqi/shared':
         specifier: workspace:*
         version: link:../../packages/shared

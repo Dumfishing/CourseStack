@@ -10,3 +10,6 @@ out/
 
 # retrieval 生成库（可用 scan 重建）
 packages/retrieval/data/
+
+# 演示数据库副本（可用 scan 重建）
+data-demo/

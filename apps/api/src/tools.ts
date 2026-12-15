@@ -37,12 +37,21 @@ async function snapshot(tool: ToolName, args: any): Promise<any | null> {
       // 三个字段都要存，少一个就回不去
       return { id: m.id, courseId: m.courseId, folderId: m.folderId };
     }
+    case "delete_task": {
+      // 删除是整行移除，撤销时要整行插回去
+      const t = await assertTask(args.taskId);
+      return { ...t };
+    }
+    case "set_task_status": {
+      const t = await assertTask(args.taskId);
+      return { id: t.id, status: t.status };
+    }
     default:
       return null; // 新建类操作只需要 after 里的 id，不需要旧值
   }
 }
 
-/* ===================== 8 个工具的实现 ===================== */
+/* ===================== 11 个工具的实现 ===================== */
 
 const impls: Record<ToolName, (args: any) => Promise<any>> = {
   list_courses: async () => ({ items: await db.select().from(courses) }),
@@ -92,6 +101,30 @@ const impls: Record<ToolName, (args: any) => Promise<any>> = {
     return { count: todos.length, todos };
   },
 
+  list_tasks: async (a) => {
+    const cs = await db.select().from(courses);
+    const nameOf = (id: string) => cs.find((c) => c.id === id)?.name ?? "";
+    const q = String(a.q ?? "").trim();
+    const items = (await db.select().from(tasks))
+      .filter((t) => {
+        if (a.courseId && t.courseId !== a.courseId) return false;
+        if (a.status && t.status !== a.status) return false;
+        if (q && !`${t.title} ${nameOf(t.courseId)}`.includes(q)) return false;
+        return true;
+      })
+      .map((t) => ({
+        id: t.id,
+        title: t.title,
+        courseId: t.courseId,
+        courseName: nameOf(t.courseId),
+        status: t.status,
+        priority: t.priority,
+        dueAt: t.dueAt,
+        materialId: t.materialId,
+      }));
+    return { count: items.length, items };
+  },
+
   create_task: async (a) => {
     await assertCourse(a.courseId); // ★ 课程必须真实存在，否则脏值会入库
     const id = crypto.randomUUID();
@@ -107,6 +140,18 @@ const impls: Record<ToolName, (args: any) => Promise<any>> = {
       createdAt: new Date().toISOString(),
     });
     return { taskId: id };
+  },
+
+  delete_task: async (a) => {
+    await assertTask(a.taskId);
+    await db.delete(tasks).where(eq(tasks.id, a.taskId));
+    return { taskId: a.taskId };
+  },
+
+  set_task_status: async (a) => {
+    const t = await assertTask(a.taskId);
+    await db.update(tasks).set({ status: a.status }).where(eq(tasks.id, a.taskId));
+    return { taskId: t.id, status: a.status };
   },
 
   move_material: async (a) => {
@@ -178,7 +223,10 @@ const REVERTIBLE: Record<ToolName, boolean> = {
   search_materials: false,
   read_material_text: false,
   extract_todos: false,
+  list_tasks: false,
   create_task: true,
+  delete_task: true,
+  set_task_status: true,
   move_material: true,
   create_schedule_slot: true,
   generate_report: true,
@@ -234,6 +282,13 @@ export async function revert(opId: string) {
   switch (op.tool as ToolName) {
     case "create_task":
       await db.delete(tasks).where(eq(tasks.id, after.taskId));
+      break;
+    case "delete_task":
+      // before 存了整行，原样插回去（包括 id / createdAt / source）
+      await db.insert(tasks).values(before);
+      break;
+    case "set_task_status":
+      await db.update(tasks).set({ status: before.status }).where(eq(tasks.id, before.id));
       break;
     case "move_material":
       // 把课程和文件夹都还原（before 里存了全部字段）
