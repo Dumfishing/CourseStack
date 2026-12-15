@@ -701,6 +701,217 @@ function renderReports() {
 
 /* ---------------- 渲染：操作历史（侧栏） ---------------- */
 
+function parseSafe(s) {
+  if (!s) return null;
+  try { return JSON.parse(s); } catch { return null; }
+}
+
+const OP_STATUS_CN = { TODO: "待办", DOING: "进行中", DONE: "已完成" };
+const OP_PRIO_CN = { 1: "高", 2: "中", 3: "低" };
+
+function opSummary(op) {
+  const b = parseSafe(op.before) || {};
+  const a = parseSafe(op.after) || {};
+  const T = (id) => state.tasks.find((x) => x.id === id);
+  const M = (id) => state.materials.find((x) => x.id === id);
+  const S = (id) => state.slots.find((x) => x.id === id);
+  const R = (id) => state.reports.find((x) => x.id === id);
+  const taskTitle = (id) => T(id)?.title || "（已删除的作业）";
+  const matTitle = (id) => M(id)?.title || "（已删除的资料）";
+  const courseOf = (id) => (id ? courseName(id) : "—");
+  switch (op.tool) {
+    case "add_course": return `新增课程「${a.name || "—"}」`;
+    case "rename_course": return `课程改名：「${b.name || "—"}」→「${a.name || "—"}」`;
+    case "delete_course": return `删除课程「${b.name || a.name || "—"}」`;
+    case "create_task": return `新建作业「${a.title || T(a.taskId)?.title || "—"}」`;
+    case "delete_task": return `删除作业「${b.title || "—"}」`;
+    case "set_task_status": return `作业「${taskTitle(a.taskId || b.id)}」→ ${OP_STATUS_CN[a.status] || a.status || "—"}`;
+    case "update_task": {
+      const t = T(b.id) || {};
+      const parts = [];
+      const nTitle = a.title ?? t.title;
+      const nDue = a.dueAt ?? t.dueAt;
+      const nPrio = a.priority ?? t.priority;
+      const nCourse = a.courseId ?? t.courseId;
+      if (b.title !== nTitle) parts.push(`标题「${nTitle || "—"}」`);
+      if (b.dueAt !== nDue) parts.push("改截止时间");
+      if (b.priority !== nPrio) parts.push(`优先级${OP_PRIO_CN[nPrio] || ""}`);
+      if (b.courseId !== nCourse) parts.push(`改到「${courseOf(nCourse)}」`);
+      return `修改作业「${b.title || t.title || "—"}」${parts.length ? "：" + parts.join("、") : ""}`;
+    }
+    case "move_material": return `移动《${matTitle(a.materialId || b.id)}》→ ${courseOf(a.courseId || b.courseId)}`;
+    case "rename_material": return `资料改名：「${b.title || "—"}」→「${a.title || "—"}」`;
+    case "delete_material": return `删除资料《${b.material?.title || matTitle(a.materialId)}》`;
+    case "create_schedule_slot": {
+      const s = S(a.slotId) || {};
+      const tid = a.taskId || s.taskId;
+      return `安排日程${tid ? `：作业「${taskTitle(tid)}」` : ""}`;
+    }
+    case "update_schedule_slot": {
+      const s = S(a.slotId) || {};
+      const title = a.title ?? s.title ?? b.title;
+      return `修改日程${title ? `「${title}」` : ""}`;
+    }
+    case "delete_schedule_slot": {
+      const s = S(a.slotId) || {};
+      const text = b.title || s.title || (b.startAt ? fmt(b.startAt) : "日程");
+      return `取消日程「${text}」`;
+    }
+    case "generate_report": {
+      const r = R(a.reportId);
+      return `生成${r?.kind === "review" ? "复习清单" : "周报"}${a.summary ? `（${a.summary}）` : ""}`;
+    }
+    case "delete_report": {
+      const r = R(a.reportId);
+      return `删除报告${r ? `（${r.kind === "review" ? "复习清单" : "周报"}）` : ""}`;
+    }
+    default: return toolCn(op.tool);
+  }
+}
+
+function opDetailRows(op) {
+  const b = parseSafe(op.before) || {};
+  const a = parseSafe(op.after) || {};
+  const rows = [];
+  const add = (label, bv, av) => {
+    if (bv == null && av == null) return;
+    rows.push({
+      label,
+      b: bv == null || bv === "" ? "—" : String(bv),
+      a: av == null || av === "" ? "—" : String(av),
+    });
+  };
+  const T = (id) => state.tasks.find((x) => x.id === id) || {};
+  const M = (id) => state.materials.find((x) => x.id === id) || {};
+  const S = (id) => state.slots.find((x) => x.id === id) || {};
+  const R = (id) => state.reports.find((x) => x.id === id) || {};
+  const st = (s) => OP_STATUS_CN[s] || s || "—";
+  const pr = (p) => OP_PRIO_CN[p] || (p == null ? "—" : String(p));
+  const due = (d) => (d ? fmt(d) : "未设置");
+  const day = (d) => (d ? fmt(d) : "—");
+  switch (op.tool) {
+    case "add_course": add("课程", "—", a.name); break;
+    case "rename_course": add("课程名", b.name, a.name); break;
+    case "delete_course": add("课程", b.name, "已删除"); break;
+    case "create_task": {
+      const t = T(a.taskId);
+      add("作业", "—", a.title ?? t.title);
+      add("所属课程", "—", courseName(a.courseId ?? t.courseId));
+      add("截止时间", "—", due(a.dueAt ?? t.dueAt));
+      add("优先级", "—", pr(a.priority ?? t.priority));
+      break;
+    }
+    case "delete_task":
+      add("作业", b.title, "已删除");
+      add("所属课程", courseName(b.courseId), "—");
+      add("截止时间", due(b.dueAt), "—");
+      add("优先级", pr(b.priority), "—");
+      add("状态", st(b.status), "—");
+      break;
+    case "set_task_status": {
+      const t = T(b.id) || T(a.taskId) || {};
+      add("作业", t.title || "—", t.title || "—");
+      add("状态", st(b.status), st(a.status));
+      break;
+    }
+    case "update_task": {
+      const t = T(b.id) || {};
+      const nTitle = a.title ?? t.title;
+      const nDue = a.dueAt ?? t.dueAt;
+      const nPrio = a.priority ?? t.priority;
+      const nCourse = a.courseId ?? t.courseId;
+      add("作业", b.title || t.title, nTitle);
+      if (b.dueAt !== nDue) add("截止时间", due(b.dueAt), due(nDue));
+      if (b.priority !== nPrio) add("优先级", pr(b.priority), pr(nPrio));
+      if (b.courseId !== nCourse) add("所属课程", courseName(b.courseId), courseName(nCourse));
+      break;
+    }
+    case "move_material": {
+      const m = M(a.materialId || b.id);
+      add("资料", m.title || "—", m.title || "—");
+      if ((a.courseId || b.courseId) && a.courseId !== b.courseId) add("所属课程", courseName(b.courseId), courseName(a.courseId));
+      if (a.folderId !== b.folderId) add("文件夹", b.folderId || "—", a.folderId || "—");
+      break;
+    }
+    case "rename_material": add("资料名", b.title, a.title); break;
+    case "delete_material":
+      add("资料", b.material?.title || "—", "已删除");
+      add("所属课程", courseName(b.material?.courseId), "—");
+      add("分块数", b.chunks?.length != null ? String(b.chunks.length) : "—", "—");
+      break;
+    case "create_schedule_slot": {
+      const s = S(a.slotId);
+      add("日程", "—", a.title ?? s.title ?? "（无标题）");
+      add("关联作业", "—", T(a.taskId ?? s.taskId).title || "—");
+      add("时间", "—", `${day(a.startAt ?? s.startAt)} – ${day(a.endAt ?? s.endAt)}`);
+      break;
+    }
+    case "update_schedule_slot": {
+      const s = S(a.slotId);
+      add("日程", b.title ?? "—", a.title ?? s.title ?? b.title ?? "—");
+      if (b.startAt !== (a.startAt ?? s.startAt)) add("开始时间", day(b.startAt), day(a.startAt ?? s.startAt));
+      if (b.endAt !== (a.endAt ?? s.endAt)) add("结束时间", day(b.endAt), day(a.endAt ?? s.endAt));
+      break;
+    }
+    case "delete_schedule_slot":
+      add("日程", b.title || "（无标题）", "已取消");
+      add("时间", `${day(b.startAt)} – ${day(b.endAt)}`, "—");
+      break;
+    case "generate_report": {
+      const r = R(a.reportId);
+      add("类型", "—", r?.kind === "review" ? "复习清单" : "周报");
+      add("区间", "—", `${fmt(r?.fromAt)} – ${fmt(r?.toAt)}`);
+      add("摘要", "—", a.summary);
+      break;
+    }
+    case "delete_report": {
+      const r = R(a.reportId);
+      const kind = (b.kind || r?.kind) === "review" ? "复习清单" : "周报";
+      add("报告", `${kind}（${fmt(b.fromAt)} – ${fmt(b.toAt)}）`, "已删除");
+      break;
+    }
+    default: break;
+  }
+  return rows;
+}
+
+function openOpDetail(id) {
+  const op = state.ops.find((x) => x.id === id);
+  if (!op) return;
+  const done = !!op.revertedAt;
+  $("#op-modal-title").textContent = `${toolCn(op.tool)} · ${done ? "已撤销" : "可撤销"}`;
+  const rows = opDetailRows(op);
+  const table = rows.length
+    ? `<table class="op-diff"><tr><th>项目</th><th>操作前</th><th>操作后</th></tr>` +
+      rows.map((r) => `<tr><td class="opk">${esc(r.label)}</td><td class="old">${esc(r.b)}</td><td>${esc(r.a)}</td></tr>`).join("") +
+      `</table>`
+    : "";
+  $("#op-modal-body").innerHTML = `
+    <div class="op-summary">${esc(opSummary(op))}</div>
+    <div class="op-time">${fmt(op.createdAt)}</div>
+    ${table}
+    <div class="op-note">撤销会把数据恢复成这次操作之前的样子。</div>
+    <div class="op-actions">
+      ${done ? `<span class="tag">已撤销</span>` : `<button class="btn primary small" id="op-modal-revert">撤销这次操作</button>`}
+      <button class="btn small ghost" id="op-modal-close2">关闭</button>
+    </div>`;
+  $("#op-modal").classList.remove("hidden");
+  $("#op-modal-close2").onclick = () => $("#op-modal").classList.add("hidden");
+  const rv = $("#op-modal-revert");
+  if (rv) rv.onclick = async () => {
+    rv.disabled = true;
+    try {
+      await api(`/api/operations/${op.id}/revert`, { method: "POST" });
+      toast("已撤销，数据回到执行前");
+      $("#op-modal").classList.add("hidden");
+      await loadAll();
+    } catch (e) {
+      toast(e.message, true);
+      rv.disabled = false;
+    }
+  };
+}
+
 function renderOps() {
   $("#op-count").textContent = state.ops.length;
   const ul = $("#op-list");
@@ -710,18 +921,22 @@ function renderOps() {
   }
   ul.innerHTML = state.ops.slice(0, 30).map((op) => {
     const done = !!op.revertedAt;
+    const label = opSummary(op);
     return `
-    <li>
+    <li data-op-detail="${op.id}" title="点击查看详情">
       <div class="oprow">
-        <span class="optool ${done ? "opdone" : ""}" title="${esc(op.tool)}">${esc(toolCn(op.tool))}</span>
-        <span class="optime">${fmt(op.createdAt)}</span>
+        <div class="opmain">
+          <span class="optext ${done ? "opdone" : ""}">${esc(label)}</span>
+          <span class="optime">${fmt(op.createdAt)}</span>
+        </div>
         ${done ? `<span class="tag">已撤销</span>` : `<button class="btn small danger" data-op="${op.id}">撤销</button>`}
       </div>
     </li>`;
   }).join("");
 
   ul.querySelectorAll("button[data-op]").forEach((btn) => {
-    btn.onclick = async () => {
+    btn.onclick = async (ev) => {
+      ev.stopPropagation();
       btn.disabled = true;
       try {
         await api(`/api/operations/${btn.dataset.op}/revert`, { method: "POST" });
@@ -733,7 +948,16 @@ function renderOps() {
       }
     };
   });
+
+  ul.querySelectorAll("li[data-op-detail]").forEach((li) => {
+    li.onclick = () => openOpDetail(li.dataset.opDetail);
+  });
 }
+
+$("#op-modal-close").onclick = () => $("#op-modal").classList.add("hidden");
+$("#op-modal").onclick = (ev) => {
+  if (ev.target === $("#op-modal")) $("#op-modal").classList.add("hidden");
+};
 
 /* ---------------- 渲染：工具条 ---------------- */
 

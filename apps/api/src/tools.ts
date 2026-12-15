@@ -256,7 +256,7 @@ const impls: Record<ToolName, (args: any) => Promise<any>> = {
       source: "ai",
       createdAt: new Date().toISOString(),
     });
-    return { taskId: id };
+    return { taskId: id, title: a.title, courseId: a.courseId, dueAt: a.dueAt ?? null, priority: a.priority ?? 2 };
   },
 
   delete_task: async (a) => {
@@ -282,7 +282,13 @@ const impls: Record<ToolName, (args: any) => Promise<any>> = {
       patch.courseId = a.courseId;
     }
     await db.update(tasks).set(patch).where(eq(tasks.id, a.taskId));
-    return { taskId: t.id };
+    return {
+      taskId: t.id,
+      title: patch.title ?? t.title,
+      dueAt: patch.dueAt ?? t.dueAt,
+      priority: patch.priority ?? t.priority,
+      courseId: patch.courseId ?? t.courseId,
+    };
   },
 
   move_material: async (a) => {
@@ -348,7 +354,7 @@ const impls: Record<ToolName, (args: any) => Promise<any>> = {
       endAt: a.endAt,
       createdAt: new Date().toISOString(),
     });
-    return { slotId: id };
+    return { slotId: id, taskId: a.taskId, title: a.title ?? null, startAt: a.startAt, endAt: a.endAt };
   },
 
   update_schedule_slot: async (a) => {
@@ -362,7 +368,7 @@ const impls: Record<ToolName, (args: any) => Promise<any>> = {
     if (a.endAt !== undefined) patch.endAt = a.endAt;
     if (a.title !== undefined) patch.title = a.title;
     await db.update(scheduleSlots).set(patch).where(eq(scheduleSlots.id, s.id));
-    return { slotId: s.id };
+    return { slotId: s.id, startAt, endAt, title: patch.title ?? s.title };
   },
 
   delete_schedule_slot: async (a) => {
