@@ -738,7 +738,8 @@ function renderPlan(plan) {
       <div class="step-body">
         <div class="step-top"><span class="stool">${esc(toolCn(s.tool))}</span><span class="sraw">${esc(s.tool)}</span>${flags}</div>
         <div class="sreason">${esc(s.reason || "")}</div>
-        <code class="sargs">${esc(JSON.stringify(s.args ?? {}))}</code>
+        <div class="sargscn">${esc(stepArgsCn(s.tool, s.args))}</div>
+        <details class="srawbox"><summary>查看原始参数</summary><code class="sargs">${esc(JSON.stringify(s.args ?? {}))}</code></details>
       </div>
     </li>`;
   }).join("");
@@ -799,6 +800,77 @@ function stepResultCn(tool, result) {
   }
 }
 
+/** 把一步的参数翻成用户能看懂的中文 */
+function stepArgsCn(tool, a) {
+  a = a || {};
+  const idName = (id, list, fallback) => {
+    if (!id) return fallback;
+    if (String(id).startsWith("$step")) return `第 ${Number(id.slice(5)) + 1} 步查到的结果`;
+    const hit = list.find((x) => x.id === id);
+    return hit ? hit.title : id;
+  };
+  const taskName = (id) => idName(id, state.tasks, "该作业");
+  const matName = (id) => idName(id, state.materials, "该资料");
+
+  switch (tool) {
+    case "list_courses":
+      return "列出全部课程";
+    case "search_materials": {
+      const parts = [];
+      if (a.q) parts.push(`关键词「${a.q}」`);
+      if (a.courseId) parts.push(`课程「${courseName(a.courseId)}」`);
+      if (a.tag) parts.push(`标签「${a.tag}」`);
+      if (a.ext) parts.push(`格式 ${a.ext}`);
+      return parts.length ? "按" + parts.join("、") + "搜索资料" : "搜索全部资料";
+    }
+    case "read_material_text":
+      return `读取《${matName(a.materialId)}》的正文`;
+    case "extract_todos":
+      return `从 ${Array.isArray(a.materialIds) ? a.materialIds.length : 0} 份资料里提取待办`;
+    case "list_tasks": {
+      const parts = [];
+      if (a.q) parts.push(`关键词「${a.q}」`);
+      if (a.courseId) parts.push(`课程「${courseName(a.courseId)}」`);
+      if (a.status) parts.push(`状态「${TASK_STATUS_CN[a.status] || a.status}」`);
+      return parts.length ? "按" + parts.join("、") + "列出作业" : "列出全部作业";
+    }
+    case "create_task": {
+      const parts = [`标题「${a.title ?? "未命名"}」`];
+      if (a.courseId) parts.push(`课程「${courseName(a.courseId)}」`);
+      if (a.dueAt) parts.push(`截止 ${fmt(a.dueAt)}`);
+      if (a.priority) parts.push(`优先级 ${pText(a.priority)}`);
+      return "新建作业：" + parts.join("，");
+    }
+    case "delete_task":
+      return `删除作业「${taskName(a.taskId)}」`;
+    case "set_task_status":
+      return `把作业「${taskName(a.taskId)}」改为「${TASK_STATUS_CN[a.status] || a.status}」`;
+    case "update_task": {
+      const parts = [];
+      if (a.dueAt) parts.push(`截止时间改为 ${fmt(a.dueAt)}`);
+      if (a.title) parts.push(`标题改为「${a.title}」`);
+      if (a.priority) parts.push(`优先级改为 ${pText(a.priority)}`);
+      return `修改作业「${taskName(a.taskId)}」：${parts.join("，") || "（未指定修改内容）"}`;
+    }
+    case "move_material": {
+      const to = a.courseId
+        ? `课程「${courseName(a.courseId)}」`
+        : a.folderId
+          ? `文件夹「${a.folderId}」`
+          : "目标位置";
+      return `把《${matName(a.materialId)}》移到${to}`;
+    }
+    case "create_schedule_slot":
+      return `给作业「${taskName(a.taskId)}」安排日程：${fmt(a.startAt)} – ${fmt(a.endAt)}`;
+    case "generate_report":
+      return `生成${a.kind === "review" ? "复习清单" : "周报"}${
+        a.from && a.to ? `（${fmt(a.from)} – ${fmt(a.to)}）` : ""
+      }`;
+    default:
+      return Object.keys(a).length ? "" : "（无需参数）";
+  }
+}
+
 function renderRun(result) {
   state.runId = result.runId;
   state.awaiting = result.awaiting || null;
@@ -833,8 +905,10 @@ function renderRun(result) {
   const box = $("#await-box");
   if (result.awaiting) {
     box.classList.remove("hidden");
+    const ay = result.awaiting;
+    const detail = stepArgsCn(ay.tool, ay.args);
     $("#await-desc").textContent =
-      `第 ${result.awaiting.idx} 步 · ${toolCn(result.awaiting.tool)} · ${result.awaiting.reason || ""}`;
+      `第 ${ay.idx} 步 · ${detail || toolCn(ay.tool)}${ay.reason ? ` · ${ay.reason}` : ""}`;
   } else {
     box.classList.add("hidden");
   }
