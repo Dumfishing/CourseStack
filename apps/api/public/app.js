@@ -893,10 +893,8 @@ function openOpDetail(id) {
     <div class="op-note">撤销会把数据恢复成这次操作之前的样子。</div>
     <div class="op-actions">
       ${done ? `<span class="tag">已撤销</span>` : `<button class="btn primary small" id="op-modal-revert">撤销这次操作</button>`}
-      <button class="btn small ghost" id="op-modal-close2">关闭</button>
     </div>`;
   $("#op-modal").classList.remove("hidden");
-  $("#op-modal-close2").onclick = () => $("#op-modal").classList.add("hidden");
   const rv = $("#op-modal-revert");
   if (rv) rv.onclick = async () => {
     rv.disabled = true;
