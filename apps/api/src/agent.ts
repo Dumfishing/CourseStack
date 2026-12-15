@@ -155,6 +155,9 @@ export async function makePlan(text: string): Promise<PlanResult> {
     "4. 先定 intent：archive（整理归类）/ schedule（排期）/ report（生成或查询汇总）/ manage（修改或删除已有作业）/ unknown。只要能归入前四类，就不许填 unknown。\n" +
     "5. 只有动作和对象都不明确时才填 unknown（例如「弄一下」「随便弄弄」「处理一下你看着办」）；此时 steps 必须是空数组 []，clarify 里列 1-3 个要问的问题。\n" +
     "   「课件文件名太乱了统一一下」「资料太乱整理一下」里的「统一 / 整理 / 归类」都算动作明确，intent 是 archive，不要填 unknown。\n" +
+    "   「把资料弄一下」「帮我处理一下」这类只有泛泛动词、没说清要做什么的，算动作不明确，intent 填 unknown，不要猜成 archive。\n" +
+    "   「考试安排排一下」「这周的作业排进日程」这类虽然没说细节，但「排期 / 安排」这个动作是明确的，intent 填 schedule，缺什么用 search_materials 去查，不要填 unknown。\n" +
+    "   只是问「有什么考试」「有没有作业」「还有哪些没做完」这类查询，intent 填 report，不要填 schedule。\n" +
     "6. 缺「哪门课 / 哪份资料」这类参数时，不要问用户，先安排一步 search_materials 查询，再继续。\n" +
     "7. 涉及具体资料的任务（archive/schedule/report），第一步一律用 search_materials；课程 id 已在上面的「可用课程」里给出，不要先调 list_courses（只有用户明确要求查看课程列表时才用 list_courses）。\n" +
     "8. intent 为 schedule 时，steps 中必须至少包含 1 个 create_task 或 create_schedule_slot。\n" +
@@ -168,6 +171,7 @@ export async function makePlan(text: string): Promise<PlanResult> {
     `11. 可用工具及参数：${toolList}\n` +
     "12. create_task 只接受 courseId、title、dueAt、priority、materialId 这几个字段；\n" +
     "    title 必须是直接写出来的中文标题（例如「树与二叉树实验报告」），不要写 $stepN，也不要写 todos 之类的其他字段。\n" +
+    "    priority 必须是数字 1、2、3（1 最高），不要写成字符串或「高 / 中 / 低」。\n" +
     "    从资料里提取作业时，按 extract_todos 的结果人工概括几个作业标题，每个作业单独一步 create_task。\n" +
     "13. 不要把 extract_todos 的返回值整包塞进 create_task；extract_todos 只读、不落库。\n" +
     "14. 对「已经存在的某条作业」改状态、删除、或排期（例如「把之前的二叉树实验标为完成」「删掉那条过期的作业」「给已建好的计网实验排时间」），\n" +
