@@ -70,6 +70,8 @@ export const PatchTaskInput = z.object({
 export const ToolName = z.enum([
   "list_courses",
   "add_course",
+  "rename_course",
+  "delete_course",
   "search_materials",
   "read_material_text",
   "extract_todos",
@@ -83,7 +85,11 @@ export const ToolName = z.enum([
   "delete_material",
   "list_schedule_slots",
   "create_schedule_slot",
+  "update_schedule_slot",
+  "delete_schedule_slot",
   "generate_report",
+  "list_reports",
+  "delete_report",
 ]);
 export type ToolName = z.infer<typeof ToolName>;
 
@@ -107,6 +113,20 @@ export const ToolDefs: Record<ToolName, ToolDef> = {
     requiresConfirm: false,
     args: z.object({ name: z.string().min(1).max(40) }),
     describe: (a: any) => `新增课程「${a?.name ?? ""}」`,
+  },
+
+  rename_course: {
+    readonly: false,
+    requiresConfirm: false,
+    args: z.object({ courseId: z.string().min(1), name: z.string().min(1).max(40) }),
+    describe: (a: any) => `把课程改名为「${a?.name ?? ""}」`,
+  },
+
+  delete_course: {
+    readonly: false,
+    requiresConfirm: true,
+    args: z.object({ courseId: z.string().min(1) }),
+    describe: (a: any) => `删除课程 ${a?.courseId ?? ""}（需确认）`,
   },
 
   search_materials: {
@@ -180,19 +200,26 @@ export const ToolDefs: Record<ToolName, ToolDef> = {
         dueAt: z.string().optional(),
         title: z.string().min(1).max(80).optional(),
         priority: z.number().int().min(1).max(3).optional(),
+        courseId: z.string().min(1).optional(),
       })
       .refine(
-        (a) => a.dueAt !== undefined || a.title !== undefined || a.priority !== undefined,
-        { message: "dueAt / title / priority 至少要给一个" },
+        (a) =>
+          a.dueAt !== undefined ||
+          a.title !== undefined ||
+          a.priority !== undefined ||
+          a.courseId !== undefined,
+        { message: "dueAt / title / priority / courseId 至少要给一个" },
       ),
     describe: (a: any) =>
-      a?.dueAt
-        ? `改作业：截止 ${a.dueAt}`
-        : a?.title
-          ? `改作业：标题「${a.title}」`
-          : a?.priority
-            ? `改作业：优先级 ${a.priority}`
-            : "改作业（截止时间 / 标题 / 优先级）",
+      a?.courseId
+        ? `把作业改挂到课程 ${a.courseId}`
+        : a?.dueAt
+          ? `改作业：截止 ${a.dueAt}`
+          : a?.title
+            ? `改作业：标题「${a.title}」`
+            : a?.priority
+              ? `改作业：优先级 ${a.priority}`
+              : "改作业（截止时间 / 标题 / 优先级 / 所属课程）",
   },
 
   move_material: {
@@ -245,6 +272,29 @@ export const ToolDefs: Record<ToolName, ToolDef> = {
     describe: (a: any) => `为作业安排 ${String(a?.startAt ?? "").slice(5, 16).replace("T", " ")}`,
   },
 
+  update_schedule_slot: {
+    readonly: false,
+    requiresConfirm: true,
+    args: z
+      .object({
+        slotId: z.string().min(1),
+        startAt: z.string().optional(),
+        endAt: z.string().optional(),
+        title: z.string().optional(),
+      })
+      .refine((a) => a.startAt !== undefined || a.endAt !== undefined || a.title !== undefined, {
+        message: "startAt / endAt / title 至少要给一个",
+      }),
+    describe: (a: any) => `调整日程 ${a?.slotId ?? ""}`,
+  },
+
+  delete_schedule_slot: {
+    readonly: false,
+    requiresConfirm: true,
+    args: z.object({ slotId: z.string().min(1) }),
+    describe: (a: any) => `取消日程 ${a?.slotId ?? ""}（需确认）`,
+  },
+
   generate_report: {
     readonly: false,
     requiresConfirm: false,
@@ -255,5 +305,19 @@ export const ToolDefs: Record<ToolName, ToolDef> = {
       courseIds: z.array(z.string()).default([]),
     }),
     describe: (a: any) => `生成${a?.kind === "review" ? "复习清单" : "周报"}`,
+  },
+
+  list_reports: {
+    readonly: true,
+    requiresConfirm: false,
+    args: z.object({}),
+    describe: () => "查看历史报告",
+  },
+
+  delete_report: {
+    readonly: false,
+    requiresConfirm: true,
+    args: z.object({ reportId: z.string().min(1) }),
+    describe: (a: any) => `删除报告 ${a?.reportId ?? ""}（需确认）`,
   },
 };

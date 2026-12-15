@@ -683,6 +683,8 @@ function renderOps() {
 const TOOL_CN = {
   list_courses: "课程列表",
   add_course: "新增课程",
+  rename_course: "改课程名",
+  delete_course: "删除课程",
   search_materials: "搜索资料",
   read_material_text: "读资料正文",
   extract_todos: "提取作业",
@@ -696,7 +698,11 @@ const TOOL_CN = {
   delete_material: "删除资料",
   list_schedule_slots: "查看日程",
   create_schedule_slot: "安排日程",
+  update_schedule_slot: "改日程",
+  delete_schedule_slot: "取消日程",
   generate_report: "生成周报",
+  list_reports: "查看报告",
+  delete_report: "删除报告",
 };
 const toolCn = (name) => TOOL_CN[name] || name;
 
@@ -803,6 +809,18 @@ function stepResultCn(tool, result) {
       return "资料已删除";
     case "add_course":
       return `已新增课程「${result.name || ""}」`;
+    case "rename_course":
+      return `课程已改名为「${result.name || ""}」`;
+    case "delete_course":
+      return "课程已删除";
+    case "update_schedule_slot":
+      return "日程已修改";
+    case "delete_schedule_slot":
+      return "日程已取消";
+    case "list_reports":
+      return `列出 ${result.count ?? n(result.items)} 份报告`;
+    case "delete_report":
+      return "报告已删除";
     case "list_schedule_slots":
       return `列出 ${result.count ?? n(result.items)} 条日程`;
     case "generate_report":
@@ -832,6 +850,12 @@ function stepArgsCn(tool, a) {
   };
   const taskName = (id) => idName(id, state.tasks, "该作业");
   const matName = (id) => idName(id, state.materials, "该资料");
+  const slotName = (id) => {
+    if (!id) return "该日程";
+    if (String(id).startsWith("$step")) return `第 ${Number(id.slice(5)) + 1} 步查到的结果`;
+    const s = state.slots.find((x) => x.id === id);
+    return s ? s.title || fmt(s.startAt) : id;
+  };
 
   switch (tool) {
     case "list_courses":
@@ -887,12 +911,29 @@ function stepArgsCn(tool, a) {
       return `删除《${matName(a.materialId)}》`;
     case "add_course":
       return `新增课程「${a.name}」`;
+    case "rename_course":
+      return `把课程「${courseName(a.courseId)}」改名为「${a.name}」`;
+    case "delete_course":
+      return `删除课程「${courseName(a.courseId)}」`;
     case "list_schedule_slots":
       return a.from || a.to
         ? `查看 ${a.from ? fmt(a.from) : "…"} – ${a.to ? fmt(a.to) : "…"} 的日程`
         : "查看全部日程";
     case "create_schedule_slot":
       return `给作业「${taskName(a.taskId)}」安排日程：${fmt(a.startAt)} – ${fmt(a.endAt)}`;
+    case "update_schedule_slot": {
+      const parts = [];
+      if (a.startAt) parts.push(`开始改为 ${fmt(a.startAt)}`);
+      if (a.endAt) parts.push(`结束改为 ${fmt(a.endAt)}`);
+      if (a.title) parts.push(`标题改为「${a.title}」`);
+      return `修改日程「${slotName(a.slotId)}」：${parts.join("，") || "（未指定修改内容）"}`;
+    }
+    case "delete_schedule_slot":
+      return `取消日程「${slotName(a.slotId)}」`;
+    case "list_reports":
+      return "查看历史报告";
+    case "delete_report":
+      return "删除一份报告";
     case "generate_report":
       return `生成${a.kind === "review" ? "复习清单" : "周报"}${
         a.from && a.to ? `（${fmt(a.from)} – ${fmt(a.to)}）` : ""

@@ -94,8 +94,37 @@ async function snapshot(tool: ToolName, args: any): Promise<any | null> {
     }
     case "update_task": {
       const t = await assertTask(args.taskId);
-      // 只改 dueAt / title / priority 这三个字段，快照也只存这三个
-      return { id: t.id, dueAt: t.dueAt, title: t.title, priority: t.priority };
+      // 只改 dueAt / title / priority / courseId 这几个字段，快照也只存这几个
+      return {
+        id: t.id,
+        dueAt: t.dueAt,
+        title: t.title,
+        priority: t.priority,
+        courseId: t.courseId,
+      };
+    }
+    case "rename_course": {
+      const c = await assertCourse(args.courseId);
+      return { id: c.id, name: c.name };
+    }
+    case "delete_course": {
+      const c = await assertCourse(args.courseId);
+      return { ...c };
+    }
+    case "update_schedule_slot": {
+      const [s] = await db.select().from(scheduleSlots).where(eq(scheduleSlots.id, args.slotId));
+      if (!s) throw new ToolError("NOT_FOUND", `日程 ${args.slotId} 不存在`, args.slotId);
+      return { id: s.id, startAt: s.startAt, endAt: s.endAt, title: s.title };
+    }
+    case "delete_schedule_slot": {
+      const [s] = await db.select().from(scheduleSlots).where(eq(scheduleSlots.id, args.slotId));
+      if (!s) throw new ToolError("NOT_FOUND", `日程 ${args.slotId} 不存在`, args.slotId);
+      return { ...s };
+    }
+    case "delete_report": {
+      const [r] = await db.select().from(reports).where(eq(reports.id, args.reportId));
+      if (!r) throw new ToolError("NOT_FOUND", `报告 ${args.reportId} 不存在`, args.reportId);
+      return { ...r };
     }
     default:
       return null; // 新建类操作只需要 after 里的 id，不需要旧值
@@ -121,6 +150,31 @@ const impls: Record<ToolName, (args: any) => Promise<any>> = {
       createdAt: new Date().toISOString(),
     });
     return { courseId: id, name };
+  },
+
+  rename_course: async (a) => {
+    const [c] = await db.select().from(courses).where(eq(courses.id, a.courseId));
+    if (!c) throw new ToolError("NOT_FOUND", `课程 ${a.courseId} 不存在`, a.courseId);
+    const name = String(a.name ?? "").trim();
+    if (!name) throw new ToolError("INVALID_PARAM", "课程名不能为空", "");
+    const all = await db.select().from(courses);
+    if (all.some((x) => x.name === name && x.id !== c.id)) {
+      throw new ToolError("CONFLICT", `课程「${name}」已经存在`, "");
+    }
+    await db.update(courses).set({ name }).where(eq(courses.id, c.id));
+    return { courseId: c.id, name };
+  },
+
+  delete_course: async (a) => {
+    const [c] = await db.select().from(courses).where(eq(courses.id, a.courseId));
+    if (!c) throw new ToolError("NOT_FOUND", `课程 ${a.courseId} 不存在`, a.courseId);
+    const usedM = (await db.select().from(materials)).some((m) => m.courseId === c.id);
+    const usedT = (await db.select().from(tasks)).some((t) => t.courseId === c.id);
+    if (usedM || usedT) {
+      throw new ToolError("CONFLICT", `课程「${c.name}」下还有资料或作业，不能删除`, "先把它们移走或删掉");
+    }
+    await db.delete(courses).where(eq(courses.id, c.id));
+    return { courseId: c.id, name: c.name };
   },
 
   search_materials: async (a) => {
@@ -219,10 +273,14 @@ const impls: Record<ToolName, (args: any) => Promise<any>> = {
 
   update_task: async (a) => {
     const t = await assertTask(a.taskId);
-    const patch: { dueAt?: string; title?: string; priority?: number } = {};
+    const patch: { dueAt?: string; title?: string; priority?: number; courseId?: string } = {};
     if (a.dueAt !== undefined) patch.dueAt = a.dueAt;
     if (a.title !== undefined) patch.title = a.title;
     if (a.priority !== undefined) patch.priority = a.priority;
+    if (a.courseId !== undefined) {
+      await assertCourse(a.courseId);
+      patch.courseId = a.courseId;
+    }
     await db.update(tasks).set(patch).where(eq(tasks.id, a.taskId));
     return { taskId: t.id };
   },
@@ -293,6 +351,27 @@ const impls: Record<ToolName, (args: any) => Promise<any>> = {
     return { slotId: id };
   },
 
+  update_schedule_slot: async (a) => {
+    const [s] = await db.select().from(scheduleSlots).where(eq(scheduleSlots.id, a.slotId));
+    if (!s) throw new ToolError("NOT_FOUND", `日程 ${a.slotId} 不存在`, a.slotId);
+    const startAt = a.startAt ?? s.startAt;
+    const endAt = a.endAt ?? s.endAt;
+    if (endAt <= startAt) throw new ToolError("INVALID_PARAM", "结束时间必须晚于开始时间", "");
+    const patch: { startAt?: string; endAt?: string; title?: string } = {};
+    if (a.startAt !== undefined) patch.startAt = a.startAt;
+    if (a.endAt !== undefined) patch.endAt = a.endAt;
+    if (a.title !== undefined) patch.title = a.title;
+    await db.update(scheduleSlots).set(patch).where(eq(scheduleSlots.id, s.id));
+    return { slotId: s.id };
+  },
+
+  delete_schedule_slot: async (a) => {
+    const [s] = await db.select().from(scheduleSlots).where(eq(scheduleSlots.id, a.slotId));
+    if (!s) throw new ToolError("NOT_FOUND", `日程 ${a.slotId} 不存在`, a.slotId);
+    await db.delete(scheduleSlots).where(eq(scheduleSlots.id, s.id));
+    return { slotId: s.id };
+  },
+
   generate_report: async (a) => {
     const rows = await db.select().from(tasks).orderBy(desc(tasks.createdAt));
     const scoped = a.courseIds?.length
@@ -322,6 +401,27 @@ const impls: Record<ToolName, (args: any) => Promise<any>> = {
     });
     return { reportId: id, summary: `${pending.length} 条未完成` };
   },
+
+  list_reports: async () => {
+    const rows = await db.select().from(reports).orderBy(desc(reports.createdAt));
+    return {
+      count: rows.length,
+      items: rows.map((r) => ({
+        id: r.id,
+        kind: r.kind,
+        fromAt: r.fromAt,
+        toAt: r.toAt,
+        createdAt: r.createdAt,
+      })),
+    };
+  },
+
+  delete_report: async (a) => {
+    const [r] = await db.select().from(reports).where(eq(reports.id, a.reportId));
+    if (!r) throw new ToolError("NOT_FOUND", `报告 ${a.reportId} 不存在`, a.reportId);
+    await db.delete(reports).where(eq(reports.id, r.id));
+    return { reportId: r.id };
+  },
 };
 
 /* ===================== 可撤销标记 ===================== */
@@ -329,6 +429,8 @@ const impls: Record<ToolName, (args: any) => Promise<any>> = {
 const REVERTIBLE: Record<ToolName, boolean> = {
   list_courses: false,
   add_course: true,
+  rename_course: true,
+  delete_course: true,
   search_materials: false,
   read_material_text: false,
   extract_todos: false,
@@ -342,7 +444,11 @@ const REVERTIBLE: Record<ToolName, boolean> = {
   delete_material: true,
   list_schedule_slots: false,
   create_schedule_slot: true,
+  update_schedule_slot: true,
+  delete_schedule_slot: true,
   generate_report: true,
+  list_reports: false,
+  delete_report: true,
 };
 
 /* ===================== 统一入口 ===================== */
@@ -403,6 +509,12 @@ export async function revert(opId: string) {
       await db.delete(courses).where(eq(courses.id, cid));
       break;
     }
+    case "rename_course":
+      await db.update(courses).set({ name: before.name }).where(eq(courses.id, before.id));
+      break;
+    case "delete_course":
+      await db.insert(courses).values(before);
+      break;
     case "create_task":
       await db.delete(tasks).where(eq(tasks.id, after.taskId));
       break;
@@ -416,7 +528,12 @@ export async function revert(opId: string) {
     case "update_task":
       await db
         .update(tasks)
-        .set({ dueAt: before.dueAt, title: before.title, priority: before.priority })
+        .set({
+          dueAt: before.dueAt,
+          title: before.title,
+          priority: before.priority,
+          courseId: before.courseId,
+        })
         .where(eq(tasks.id, before.id));
       break;
     case "move_material":
@@ -438,8 +555,20 @@ export async function revert(opId: string) {
     case "create_schedule_slot":
       await db.delete(scheduleSlots).where(eq(scheduleSlots.id, after.slotId));
       break;
+    case "update_schedule_slot":
+      await db
+        .update(scheduleSlots)
+        .set({ startAt: before.startAt, endAt: before.endAt, title: before.title })
+        .where(eq(scheduleSlots.id, before.id));
+      break;
+    case "delete_schedule_slot":
+      await db.insert(scheduleSlots).values(before);
+      break;
     case "generate_report":
       await db.delete(reports).where(eq(reports.id, after.reportId));
+      break;
+    case "delete_report":
+      await db.insert(reports).values(before);
       break;
     default:
       throw new ToolError("CONFLICT", "该工具不支持撤销", op.tool);
