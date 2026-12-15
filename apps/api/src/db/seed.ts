@@ -1,10 +1,12 @@
 import { db } from "./client";
-import { courses, materialChunks, materials, operations, reports, scheduleSlots, tasks } from "./schema";
+import { courses, materialChunks, materials, operations, reports, scheduleSlots, steps, runs, tasks } from "./schema";
 
 // 清空（先清子表再清主表）
 await db.delete(operations);
 await db.delete(scheduleSlots);
 await db.delete(reports);
+await db.delete(steps);
+await db.delete(runs);
 await db.delete(tasks);
 await db.delete(materialChunks);
 await db.delete(materials);
