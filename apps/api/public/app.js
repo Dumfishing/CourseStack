@@ -67,6 +67,22 @@ function fmt(iso) {
   return `${d.getMonth() + 1}/${d.getDate()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
+// 把模型返回的 usage 翻成一行人话
+function fmtUsage(u) {
+  if (!u || typeof u !== "object") return "";
+  const inp = u.prompt_tokens ?? u.input_tokens ?? null;
+  const out = u.completion_tokens ?? u.output_tokens ?? null;
+  const total = u.total_tokens ?? (inp != null && out != null ? inp + out : null);
+  if (inp == null && out == null && total == null) return "";
+  const parts = [];
+  if (inp != null) parts.push(`输入 ${inp}`);
+  if (out != null) parts.push(`输出 ${out}`);
+  if (total != null) parts.push(`共 ${total}`);
+  const cacheHit = u.prompt_cache_hit_tokens;
+  if (typeof cacheHit === "number" && cacheHit > 0) parts.push(`缓存命中 ${cacheHit}`);
+  return `本次 Token：${parts.join(" · ")}`;
+}
+
 function dueLabel(iso) {
   if (!iso) return "未设置截止";
   const d = new Date(iso);
@@ -503,6 +519,7 @@ async function askAboutMaterial() {
   const pre = $("#ask-answer-text");
   box.classList.remove("hidden");
   pre.textContent = "思考中…";
+  $("#ask-usage").classList.add("hidden");
   try {
     const data = await api("/api/ask", {
       method: "POST",
@@ -516,12 +533,19 @@ async function askAboutMaterial() {
       text += "\n\n参考片段：\n" + data.hits.map((h) => `· 《${h.title}》${h.label ? " " + h.label : ""}`).join("\n");
     }
     pre.textContent = text;
+    const usageEl = $("#ask-usage");
+    if (usageEl) {
+      const usageText = fmtUsage(data.usage);
+      usageEl.textContent = usageText;
+      usageEl.classList.toggle("hidden", !usageText);
+    }
   } catch (e) {
     const msg = String(e.message || "问答失败");
     const m = msg.match(/^(.*?)（(.*)）$/s);
     pre.innerHTML = m
       ? `<span class="err-red">${esc(m[1])}</span>（${esc(m[2])}）`
       : `<span class="err-red">${esc(msg)}</span>`;
+    $("#ask-usage").classList.add("hidden");
   }
 }
 
@@ -1045,6 +1069,15 @@ function renderPlan(plan) {
 
   $("#btn-execute").disabled = !!(plan.clarify && plan.clarify.length);
   $("#run-card").classList.add("hidden");
+
+  const usageEl = $("#plan-usage");
+  if (usageEl) {
+    const usageText = fmtUsage(plan.usage);
+    usageEl.textContent = usageText
+      ? `${usageText}${plan.attempts > 1 ? `（模型共调用 ${plan.attempts} 次）` : ""}`
+      : "";
+    usageEl.classList.toggle("hidden", !usageText);
+  }
 }
 
 function clearPlan() {

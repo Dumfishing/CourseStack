@@ -133,7 +133,7 @@ const PlanSchema = z
     },
   );
 
-export type PlanResult = z.infer<typeof PlanSchema> & { usage: unknown };
+export type PlanResult = z.infer<typeof PlanSchema> & { usage: unknown; attempts: number };
 
 export async function makePlan(text: string): Promise<PlanResult> {
   const cs = await db.select().from(courses);
@@ -214,6 +214,8 @@ export async function makePlan(text: string): Promise<PlanResult> {
 
   const llm = getLlm();
   let lastErr = "";
+  // 把每次模型调用的 token 用量累加起来（重试也计入），返回给界面展示
+  let usageAcc: Record<string, number> | null = null;
 
   for (let attempt = 0; attempt < 3; attempt++) {
     const res = await llm.chat.completions.create({
@@ -221,6 +223,13 @@ export async function makePlan(text: string): Promise<PlanResult> {
       response_format: { type: "json_object" },
       messages,
     });
+
+    if (res.usage) {
+      usageAcc = usageAcc || {};
+      for (const [k, v] of Object.entries(res.usage as unknown as Record<string, unknown>)) {
+        if (typeof v === "number") usageAcc[k] = (usageAcc[k] || 0) + v;
+      }
+    }
 
     const raw = res.choices[0]?.message?.content ?? "{}";
 
@@ -276,7 +285,7 @@ export async function makePlan(text: string): Promise<PlanResult> {
       continue;
     }
 
-    return { ...parsed.data, usage: res.usage ?? null };
+    return { ...parsed.data, usage: usageAcc, attempts: attempt + 1 };
   }
 
   throw new Error(lastErr || "模型多次返回不合格计划");
@@ -317,7 +326,7 @@ export async function askMaterial(question: string, materialId?: string) {
     .slice(0, 5);
 
   if (scored.length === 0) {
-    return { question: q, refused: true, answer: "资料里没有找到相关内容。", citations: [], hits: [] };
+    return { question: q, refused: true, answer: "资料里没有找到相关内容。", citations: [], hits: [], usage: null };
   }
 
   const passages = scored
@@ -365,5 +374,5 @@ export async function askMaterial(question: string, materialId?: string) {
       })),
     };
   }
-  return { question: q, refused: false, answer, citations };
+  return { question: q, refused: false, answer, citations, usage: res.usage ?? null };
 }
