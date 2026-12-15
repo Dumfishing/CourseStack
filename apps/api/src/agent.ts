@@ -118,10 +118,14 @@ const PlanSchema = z
     (p) =>
       p.intent !== "manage" ||
       p.steps.some(
-        (s) => s.tool === "set_task_status" || s.tool === "delete_task" || s.tool === "update_task",
+        (s) =>
+          s.tool === "set_task_status" ||
+          s.tool === "delete_task" ||
+          s.tool === "update_task" ||
+          s.tool === "add_course",
       ),
     {
-      message: "intent 为 manage 时 steps 必须包含 set_task_status / delete_task / update_task",
+      message: "intent 为 manage 时 steps 必须包含 set_task_status / delete_task / update_task / add_course",
       path: ["steps"],
     },
   );
@@ -152,8 +156,8 @@ export async function makePlan(text: string): Promise<PlanResult> {
     "1. 一步只做一件事，不要重复；总步数不超过 8 步。\n" +
     "2. tool 必须是下面列出的工具之一，名字要精确，不许自创。\n" +
     "3. 每个 step 的 args 必须符合该工具的参数要求，不要多写字段；没有的参数就不要写。\n" +
-    "4. 先定 intent：archive（整理归类 / 资料改名移动）/ schedule（排期）/ report（生成或查询汇总）/ manage（修改或删除已有作业）/ unknown。只要能归入前四类，就不许填 unknown。\n" +
-    "   但如果用户要做的事没有任何工具能做（超出工具能力，例如「删除一份资料」），也填 unknown，并在 clarify 里说明原因和能替代做到的部分。\n" +
+    "4. 先定 intent：archive（整理归类 / 资料改名移动删除）/ schedule（排期）/ report（生成或查询汇总）/ manage（新增课程、修改或删除已有作业）/ unknown。只要能归入前四类，就不许填 unknown。\n" +
+    "   但如果用户要做的事没有任何工具能做（超出工具能力，例如「把课程改名」），也填 unknown，并在 clarify 里说明原因和能替代做到的部分。\n" +
     "5. 只有动作和对象都不明确时才填 unknown（例如「弄一下」「随便弄弄」「处理一下你看着办」）；此时 steps 必须是空数组 []，clarify 里列 1-3 个要问的问题。\n" +
     "   「课件文件名太乱了统一一下」「资料太乱整理一下」里的「统一 / 整理 / 归类」都算动作明确，intent 是 archive，不要填 unknown。\n" +
     "   「把资料弄一下」「帮我处理一下」这类只有泛泛动词、没说清要做什么的，算动作不明确，intent 填 unknown，不要猜成 archive。\n" +
@@ -164,6 +168,7 @@ export async function makePlan(text: string): Promise<PlanResult> {
     "8. intent 为 schedule 时，steps 中必须至少包含 1 个 create_task 或 create_schedule_slot。\n" +
     "9. report 类任务必须先 search_materials，再 generate_report；\n" +
     "   但如果用户只是查询已有作业（例如「还有哪些没做完」「列出所有待办」），第一步用 list_tasks 即可，不必 generate_report，intent 填 report。\n" +
+    "   如果是查询日程安排（例如「这周有什么安排」「我周六有课吗」），intent 填 report，第一步用 list_schedule_slots（可带 from / to 两个 ISO 时间）。\n" +
     "10. 不得编造 id。课程 id 只能用上面「可用课程」里给出的；资料 id、任务 id 你在规划时不知道，\n" +
     '    要写成 "$stepN" 引用第 N 步的结果（从 0 开始），并在它之前安排产出该 id 的步骤。\n' +
     '    例：第 0 步 search_materials，第 1 步 extract_todos 的 materialIds 写 ["$step0"]；\n' +
@@ -184,15 +189,16 @@ export async function makePlan(text: string): Promise<PlanResult> {
     "    用户只是说「做完 / 已完成 / 标记完成」时用 set_task_status，不要用 delete_task；\n" +
     "    用户说「推迟 / 延期 / 改截止时间 / 改标题 / 改优先级」时用 update_task（它支持改 dueAt、title、priority），不要用 delete_task；\n" +
     "    不确定用户指哪条作业时，先用 list_tasks 查，不要凭空猜 taskId。\n" +
-    "16. 用户说的是「资料 / 课件 / 文件 / 资料名」时，只用资料相关工具（search_materials / read_material_text / move_material / rename_material / extract_todos），\n" +
+    "16. 用户说的是「资料 / 课件 / 文件 / 资料名」时，只用资料相关工具（search_materials / read_material_text / move_material / rename_material / delete_material / extract_todos），\n" +
     "    不要用作业工具（list_tasks / update_task / set_task_status / delete_task）；用户没提到作业时不要查 list_tasks。\n" +
-    "    资料改名用 rename_material（title 写新名字），不要用 update_task。\n" +
+    "    资料改名用 rename_material（title 写新名字），删除资料用 delete_material（会先请用户确认），不要用 update_task / delete_task。\n" +
+    "    用户要新增课程时用 add_course（name 写课程名，intent 填 manage）。\n" +
     "    例：「英语作文模板应该是高数的期末复习资料，名字起错了」→ intent 填 archive：search_materials → rename_material / move_material（归到高等数学）。\n" +
-    "17. 用户要做的事没有对应工具时，不要硬凑别的工具来「假装做到」（例如不能用 update_task 去改资料名，也不能用 move_material 冒充删除资料）。\n" +
+    '    例：「把「英语作文模板」这份资料删掉」→ intent 填 archive：search_materials → delete_material（materialId 写 "$step0"）。\n' +
+    "17. 用户要做的事没有对应工具时，不要硬凑别的工具来「假装做到」（例如不能用 update_task 去改课程信息，也不能用 move_material 冒充删除资料）。\n" +
     "    intent 填 unknown，steps 必须是空数组 []，在 clarify 里直说：「目前没有 xxx 的工具，做不了」，并说明能替代做到的部分。\n" +
-    "    例：「把这份资料删掉」→ 工具只能搜索 / 读取 / 移动 / 改名资料，不能删除 → \n" +
-    "       intent 填 unknown，steps []，clarify 写「目前没有删除资料的工具；需要的话可以帮你把它移到别的课程或文件夹」。\n" +
-    "    例：「把数据结构这门课改名」→ 没有修改课程的工具 → intent 填 unknown，clarify 说明做不了。";
+    "    例：「把数据结构这门课改名」→ 没有修改课程名称的工具 → intent 填 unknown，steps []，clarify 写「目前没有修改课程名称的工具，做不了；可以新增一门课再把资料移过去」。\n" +
+    "    例：「帮我添加一个课程说明」→ 没有对应工具 → intent 填 unknown，clarify 说明做不了。";
 
   const userMsg = { role: "user" as const, content: text };
   const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [

@@ -682,6 +682,7 @@ function renderOps() {
 // AI 可调用工具的中文短名（界面显示中文，英文原名放 title 里备查）
 const TOOL_CN = {
   list_courses: "课程列表",
+  add_course: "新增课程",
   search_materials: "搜索资料",
   read_material_text: "读资料正文",
   extract_todos: "提取作业",
@@ -692,6 +693,8 @@ const TOOL_CN = {
   update_task: "改作业",
   move_material: "移动资料",
   rename_material: "改资料名",
+  delete_material: "删除资料",
+  list_schedule_slots: "查看日程",
   create_schedule_slot: "安排日程",
   generate_report: "生成周报",
 };
@@ -796,6 +799,12 @@ function stepResultCn(tool, result) {
       return "资料已移动到目标位置";
     case "rename_material":
       return `资料已改名为《${result.title || "资料"}》`;
+    case "delete_material":
+      return "资料已删除";
+    case "add_course":
+      return `已新增课程「${result.name || ""}」`;
+    case "list_schedule_slots":
+      return `列出 ${result.count ?? n(result.items)} 条日程`;
     case "generate_report":
       return `${result.summary || "周报/复习清单"}已生成`;
     case "create_schedule_slot": {
@@ -874,6 +883,14 @@ function stepArgsCn(tool, a) {
     }
     case "rename_material":
       return `把《${matName(a.materialId)}》改名为「${a.title}」`;
+    case "delete_material":
+      return `删除《${matName(a.materialId)}》`;
+    case "add_course":
+      return `新增课程「${a.name}」`;
+    case "list_schedule_slots":
+      return a.from || a.to
+        ? `查看 ${a.from ? fmt(a.from) : "…"} – ${a.to ? fmt(a.to) : "…"} 的日程`
+        : "查看全部日程";
     case "create_schedule_slot":
       return `给作业「${taskName(a.taskId)}」安排日程：${fmt(a.startAt)} – ${fmt(a.endAt)}`;
     case "generate_report":

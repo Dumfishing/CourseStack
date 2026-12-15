@@ -69,6 +69,7 @@ export const PatchTaskInput = z.object({
  */
 export const ToolName = z.enum([
   "list_courses",
+  "add_course",
   "search_materials",
   "read_material_text",
   "extract_todos",
@@ -79,6 +80,8 @@ export const ToolName = z.enum([
   "update_task",
   "move_material",
   "rename_material",
+  "delete_material",
+  "list_schedule_slots",
   "create_schedule_slot",
   "generate_report",
 ]);
@@ -97,6 +100,13 @@ export const ToolDefs: Record<ToolName, ToolDef> = {
     requiresConfirm: false,
     args: z.object({}),
     describe: () => "读取课程列表",
+  },
+
+  add_course: {
+    readonly: false,
+    requiresConfirm: false,
+    args: z.object({ name: z.string().min(1).max(40) }),
+    describe: (a: any) => `新增课程「${a?.name ?? ""}」`,
   },
 
   search_materials: {
@@ -204,6 +214,23 @@ export const ToolDefs: Record<ToolName, ToolDef> = {
       title: z.string().min(1).max(120),
     }),
     describe: (a: any) => `把资料改名为「${a?.title ?? ""}」`,
+  },
+
+  delete_material: {
+    readonly: false,
+    requiresConfirm: true,
+    args: z.object({ materialId: z.string().min(1) }),
+    describe: (a: any) => `删除资料 ${a?.materialId ?? ""}`,
+  },
+
+  list_schedule_slots: {
+    readonly: true,
+    requiresConfirm: false,
+    args: z.object({
+      from: z.string().optional(),
+      to: z.string().optional(),
+    }),
+    describe: () => "查看日程安排",
   },
 
   create_schedule_slot: {

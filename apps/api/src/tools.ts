@@ -1,7 +1,7 @@
-import { desc, eq } from "drizzle-orm";
+import { asc, desc, eq } from "drizzle-orm";
 import { ToolDefs, type ToolName } from "@xueqi/shared";
 import { db } from "./db/client";
-import { courses, materials, reports, operations, scheduleSlots, tasks } from "./db/schema";
+import { courses, materialChunks, materials, reports, operations, scheduleSlots, tasks } from "./db/schema";
 
 export class ToolError extends Error {
   constructor(public code: string, message: string, public hint = "") {
@@ -75,6 +75,14 @@ async function snapshot(tool: ToolName, args: any): Promise<any | null> {
       const m = await getMaterial(args.materialId);
       return { id: m.id, title: m.title };
     }
+    case "delete_material": {
+      const m = await getMaterial(args.materialId);
+      const chunks = await db
+        .select()
+        .from(materialChunks)
+        .where(eq(materialChunks.materialId, m.id));
+      return { material: { ...m }, chunks };
+    }
     case "delete_task": {
       // 删除是整行移除，撤销时要整行插回去
       const t = await assertTask(args.taskId);
@@ -98,6 +106,22 @@ async function snapshot(tool: ToolName, args: any): Promise<any | null> {
 
 const impls: Record<ToolName, (args: any) => Promise<any>> = {
   list_courses: async () => ({ items: await db.select().from(courses) }),
+
+  add_course: async (a) => {
+    const name = String(a.name ?? "").trim();
+    if (!name) throw new ToolError("INVALID_PARAM", "课程名不能为空", "");
+    const all = await db.select().from(courses);
+    const exist = all.find((c) => c.name === name);
+    if (exist) throw new ToolError("CONFLICT", `课程「${name}」已经存在`, exist.id);
+    const id = crypto.randomUUID();
+    await db.insert(courses).values({
+      id,
+      name,
+      color: null,
+      createdAt: new Date().toISOString(),
+    });
+    return { courseId: id, name };
+  },
 
   search_materials: async (a) => {
     const q = String(a.q ?? "").trim();
@@ -223,6 +247,35 @@ const impls: Record<ToolName, (args: any) => Promise<any>> = {
     return { materialId: m.id, title: a.title };
   },
 
+  delete_material: async (a) => {
+    const m = await getMaterial(a.materialId);
+    await db.delete(materialChunks).where(eq(materialChunks.materialId, m.id));
+    await db.delete(materials).where(eq(materials.id, m.id));
+    return { materialId: m.id };
+  },
+
+  list_schedule_slots: async (a) => {
+    const rows = await db.select().from(scheduleSlots).orderBy(asc(scheduleSlots.startAt));
+    const fromMs = a.from ? new Date(a.from).getTime() : -Infinity;
+    const toMs = a.to ? new Date(a.to).getTime() : Infinity;
+    const items = rows
+      .filter((s) => {
+        const sMs = new Date(s.startAt).getTime();
+        const eMs = new Date(s.endAt).getTime();
+        if (Number.isFinite(fromMs) && eMs <= fromMs) return false;
+        if (Number.isFinite(toMs) && sMs >= toMs) return false;
+        return true;
+      })
+      .map((s) => ({
+        id: s.id,
+        taskId: s.taskId,
+        title: s.title,
+        startAt: s.startAt,
+        endAt: s.endAt,
+      }));
+    return { count: items.length, items };
+  },
+
   create_schedule_slot: async (a) => {
     await assertTask(a.taskId);
     if (a.endAt <= a.startAt) {
@@ -275,6 +328,7 @@ const impls: Record<ToolName, (args: any) => Promise<any>> = {
 
 const REVERTIBLE: Record<ToolName, boolean> = {
   list_courses: false,
+  add_course: true,
   search_materials: false,
   read_material_text: false,
   extract_todos: false,
@@ -285,6 +339,8 @@ const REVERTIBLE: Record<ToolName, boolean> = {
   update_task: true,
   move_material: true,
   rename_material: true,
+  delete_material: true,
+  list_schedule_slots: false,
   create_schedule_slot: true,
   generate_report: true,
 };
@@ -337,6 +393,16 @@ export async function revert(opId: string) {
   const after = op.after ? JSON.parse(op.after) : null;
 
   switch (op.tool as ToolName) {
+    case "add_course": {
+      const cid = after.courseId;
+      const [usedM] = await db.select().from(materials).where(eq(materials.courseId, cid)).limit(1);
+      const [usedT] = await db.select().from(tasks).where(eq(tasks.courseId, cid)).limit(1);
+      if (usedM || usedT) {
+        throw new ToolError("CONFLICT", "该课程下已有资料或作业，不能撤销新增课程", cid);
+      }
+      await db.delete(courses).where(eq(courses.id, cid));
+      break;
+    }
     case "create_task":
       await db.delete(tasks).where(eq(tasks.id, after.taskId));
       break;
@@ -362,6 +428,12 @@ export async function revert(opId: string) {
       break;
     case "rename_material":
       await db.update(materials).set({ title: before.title }).where(eq(materials.id, before.id));
+      break;
+    case "delete_material":
+      if (before?.material) await db.insert(materials).values(before.material);
+      if (Array.isArray(before?.chunks) && before.chunks.length) {
+        await db.insert(materialChunks).values(before.chunks);
+      }
       break;
     case "create_schedule_slot":
       await db.delete(scheduleSlots).where(eq(scheduleSlots.id, after.slotId));

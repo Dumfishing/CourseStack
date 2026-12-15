@@ -42,7 +42,7 @@ npx tsx src/eval/eval.ts manage.csv         # 跑任务管理集
 
 ## 当前状态
 
-- 本仓库工具集为 **13 个**：8 个基础工具 + `list_tasks` / `delete_task` / `set_task_status` / `update_task` / `rename_material`
+- 本仓库工具集为 **16 个**：8 个基础工具 + `list_tasks` / `delete_task` / `set_task_status` / `update_task` / `rename_material` / `delete_material` / `add_course` / `list_schedule_slots`
 - `instructions.csv` / `holdout.csv` 的首工具期望已按新工具集修订，歧义用例用 `alt_first_tool` 登记可接受替代项
 - `manage.csv` 为新增的任务管理用例集
 - 三组 37 条已重跑：意图 / 首工具 / 综合均 100%（详见 `docs/评测报告.md`）
